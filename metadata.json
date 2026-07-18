@@ -1,0 +1,6 @@
+{
+  "name": "Infinite Whiteboard",
+  "description": "A high-performance infinite canvas whiteboard with responsive drawing tools, customizable shapes, text editing, sticky notes, undo/redo history, local auto-save, and rich multi-format exports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
