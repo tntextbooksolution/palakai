@@ -21,19 +21,19 @@ Cross-platform online teaching whiteboard and technical annotation PWA with:
    npm run dev
    ```
 
-## Deploy to Cloudflare Pages (`https://slateboard.pages.dev/`)
+## Deploy to Cloudflare Pages (`https://whiteboard.pages.dev/`)
 
 1. Push this repository to GitHub (branch: `main`).
-2. In the **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**, select the `slateboard` repository.
+2. In the **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**, select the `whiteboard` repository.
 3. Use these build settings:
-   - **Project name:** `slateboard` (deploys to `https://slateboard.pages.dev/`)
+   - **Project name:** `whiteboard` (deploys to `https://whiteboard.pages.dev/`)
    - **Production branch:** `main`
    - **Framework preset:** `Vite` (or `None`)
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`
 4. Included Cloudflare Pages config files:
    - `.npmrc` — ensures `legacy-peer-deps=true` during Cloudflare `npm ci` / `npm install`
-   - `wrangler.jsonc` — project name `slateboard`, `pages_build_output_dir: "./dist"`
+   - `wrangler.jsonc` — project name `whiteboard`, `pages_build_output_dir: "./dist"`
    - `public/_redirects` — SPA fallback (`/* /index.html 200`)
    - `public/_headers` — `application/wasm` MIME type for RNNoise WASM, asset caching, and `no-cache` for `/sw.js`
 
