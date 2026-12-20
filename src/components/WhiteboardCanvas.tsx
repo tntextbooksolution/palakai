@@ -97,6 +97,28 @@ interface WhiteboardCanvasProps {
 const PAGE_GAP = 48;
 const INK_HOLD_DELAY_MS = 400;
 const INK_HOLD_MOVE_TOLERANCE_PX = 8;
+const KATEX_CACHE_MAX = 128;
+const katexHtmlCache = new Map<string, string>();
+
+function renderKatexCached(latex: string): string {
+  const cached = katexHtmlCache.get(latex);
+  if (cached !== undefined) return cached;
+  let html: string;
+  try {
+    html = katex.renderToString(latex, {
+      throwOnError: false,
+      displayMode: true,
+    });
+  } catch {
+    html = latex;
+  }
+  if (katexHtmlCache.size >= KATEX_CACHE_MAX) {
+    const oldest = katexHtmlCache.keys().next().value;
+    if (oldest !== undefined) katexHtmlCache.delete(oldest);
+  }
+  katexHtmlCache.set(latex, html);
+  return html;
+}
 
 export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   pages,
@@ -148,20 +170,34 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   const [spacePressed, setSpacePressed] = useState(false);
   const [assetVersion, setAssetVersion] = useState(0);
 
-  // Active in-progress interaction states
-  const [draftObject, setDraftObjectState] = useState<BoardObject | null>(null);
+  // Active in-progress interaction refs (zero React re-render lag during 60-240Hz drawing)
   const draftObjectRef = useRef<BoardObject | null>(null);
-  const setDraftObject = useCallback((val: BoardObject | null | ((prev: BoardObject | null) => BoardObject | null)) => {
-    setDraftObjectState((prev) => {
-      const next = typeof val === 'function' ? val(prev) : val;
-      draftObjectRef.current = next;
-      return next;
+  const lassoPointsRef = useRef<[number, number][]>([]);
+  const cursorWorldRef = useRef<{ x: number; y: number } | null>(null);
+  const activeRafRef = useRef<number | null>(null);
+  const renderActiveCanvasRef = useRef<() => void>(() => {});
+  const scheduleActiveCanvasRender = useCallback(() => {
+    if (activeRafRef.current !== null) return;
+    activeRafRef.current = requestAnimationFrame(() => {
+      activeRafRef.current = null;
+      renderActiveCanvasRef.current();
     });
   }, []);
+  const setDraftObject = useCallback(
+    (val: BoardObject | null | ((prev: BoardObject | null) => BoardObject | null)) => {
+      draftObjectRef.current = typeof val === 'function' ? val(draftObjectRef.current) : val;
+      scheduleActiveCanvasRender();
+    },
+    [scheduleActiveCanvasRender]
+  );
+  const setLassoPoints = useCallback(
+    (pts: [number, number][]) => {
+      lassoPointsRef.current = pts;
+      scheduleActiveCanvasRender();
+    },
+    [scheduleActiveCanvasRender]
+  );
   const [multiPoints, setMultiPoints] = useState<[number, number][]>([]);
-  const [lassoPoints, setLassoPoints] = useState<[number, number][]>([]);
-  const lassoPointsRef = useRef<[number, number][]>([]);
-  const [cursorWorld, setCursorWorld] = useState<{ x: number; y: number } | null>(null);
 
   // Calibration modal prompt after 2-point drag
   const [pendingCalibration, setPendingCalibration] = useState<{
@@ -234,11 +270,33 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     anchorWorld: { x: number; y: number };
     scalePercent: number;
   } | null>(null);
-  const [inkHoldCue, setInkHoldCue] = useState<{
+  const [inkHoldCue, setInkHoldCueState] = useState<{
     label: string;
     type: BoardObject['type'];
     scalePercent: number;
   } | null>(null);
+  const inkHoldCueRef = useRef<{
+    label: string;
+    type: BoardObject['type'];
+    scalePercent: number;
+  } | null>(null);
+  const setInkHoldCue = useCallback(
+    (
+      val:
+        | { label: string; type: BoardObject['type']; scalePercent: number }
+        | null
+        | ((
+            prev: { label: string; type: BoardObject['type']; scalePercent: number } | null
+          ) => { label: string; type: BoardObject['type']; scalePercent: number } | null)
+    ) => {
+      setInkHoldCueState((prev) => {
+        const next = typeof val === 'function' ? val(prev) : val;
+        inkHoldCueRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
 
   const clearInkHold = useCallback(() => {
     if (inkHoldTimerRef.current !== null) {
@@ -247,13 +305,19 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
     inkHoldAnchorRef.current = null;
     inkHoldShapeRef.current = null;
-    setInkHoldCue(null);
+    if (inkHoldCueRef.current !== null) {
+      inkHoldCueRef.current = null;
+      setInkHoldCueState(null);
+    }
   }, []);
 
   useEffect(() => {
     return () => {
       if (inkHoldTimerRef.current !== null) {
         window.clearTimeout(inkHoldTimerRef.current);
+      }
+      if (activeRafRef.current !== null) {
+        cancelAnimationFrame(activeRafRef.current);
       }
     };
   }, []);
@@ -417,7 +481,14 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     ctx.translate(viewport.x, viewport.y);
     ctx.scale(viewport.zoom, viewport.zoom);
 
+    // Viewport world Y bounds for culling offscreen pages in continuous scroll mode
+    const visWorldTop = -viewport.y / Math.max(0.05, viewport.zoom) - 120;
+    const visWorldBottom = (containerSize.height - viewport.y) / Math.max(0.05, viewport.zoom) + 120;
+
     for (const { page, offsetY } of pageLayout) {
+      if (viewMode === 'scroll' && (offsetY + page.height < visWorldTop || offsetY > visWorldBottom)) {
+        continue;
+      }
       ctx.save();
       ctx.translate(0, offsetY);
 
@@ -480,6 +551,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     themeMode,
     replayLimit,
     activePage.id,
+    viewMode,
     assetVersion,
     handleAssetLoad,
     canvasExportRef,
@@ -494,9 +566,11 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       activeCanvasExportRef.current = canvas;
     }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (canvas.width !== containerSize.width * dpr || canvas.height !== containerSize.height * dpr) {
-      canvas.width = containerSize.width * dpr;
-      canvas.height = containerSize.height * dpr;
+    const targetW = Math.round(containerSize.width * dpr);
+    const targetH = Math.round(containerSize.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -509,25 +583,29 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
     const activeEntry = pageLayout.find((e) => e.page.id === activePage.id) || pageLayout[0];
     const pageOffsetY = activeEntry ? activeEntry.offsetY : 0;
+    const activeDraft = draftObjectRef.current;
+    const activeLasso = lassoPointsRef.current;
+    const activeCursor = cursorWorldRef.current;
+    const activeHoldCue = inkHoldCueRef.current;
 
     ctx.save();
     ctx.translate(0, pageOffsetY);
 
     // 1. Draft in-progress object
-    if (draftObject) {
-      drawBoardObject(ctx, draftObject, {
+    if (activeDraft) {
+      drawBoardObject(ctx, activeDraft, {
         themeMode,
         isChalkboard: activePage.background === 'chalkboard',
       });
 
       // Live Ink-to-Shape Hold & Resize guide overlay
-      if (inkHoldCue) {
+      if (activeHoldCue) {
         const invZ = 1 / Math.max(0.25, viewport.zoom);
-        const b = getObjectBounds(draftObject);
+        const b = getObjectBounds(activeDraft);
         ctx.save();
 
-        if (draftObject.type === 'line' && draftObject.points && draftObject.points.length >= 2) {
-          const [p1, p2] = draftObject.points;
+        if (activeDraft.type === 'line' && activeDraft.points && activeDraft.points.length >= 2) {
+          const [p1, p2] = activeDraft.points;
           for (const pt of [p1, p2]) {
             ctx.beginPath();
             ctx.arc(pt[0], pt[1], 5 * invZ, 0, Math.PI * 2);
@@ -538,8 +616,8 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
             ctx.stroke();
           }
         } else {
-          const cx = draftObject.x + draftObject.width / 2;
-          const cy = draftObject.y + draftObject.height / 2;
+          const cx = activeDraft.x + activeDraft.width / 2;
+          const cy = activeDraft.y + activeDraft.height / 2;
 
           // Subtle dashed guide frame around the snapped shape
           ctx.strokeStyle = 'rgba(37, 99, 235, 0.55)';
@@ -549,15 +627,15 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
           // Center anchor crosshair + radial guide to live pointer
           ctx.setLineDash([3 * invZ, 3 * invZ]);
-          if (cursorWorld) {
+          if (activeCursor) {
             ctx.beginPath();
             ctx.moveTo(cx, cy);
-            ctx.lineTo(cursorWorld.x, cursorWorld.y);
+            ctx.lineTo(activeCursor.x, activeCursor.y);
             ctx.stroke();
 
             ctx.setLineDash([]);
             ctx.beginPath();
-            ctx.arc(cursorWorld.x, cursorWorld.y, 4.5 * invZ, 0, Math.PI * 2);
+            ctx.arc(activeCursor.x, activeCursor.y, 4.5 * invZ, 0, Math.PI * 2);
             ctx.fillStyle = '#ffffff';
             ctx.fill();
             ctx.strokeStyle = '#2563eb';
@@ -573,10 +651,10 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
         // Compact floating dimension / scale readout above the snapped shape
         const sizeInfo =
-          draftObject.type === 'line' && draftObject.points && draftObject.points.length >= 2
-            ? `${Math.round(Math.hypot(draftObject.points[1][0] - draftObject.points[0][0], draftObject.points[1][1] - draftObject.points[0][1]))} px · ${computeLineAngleDeg(draftObject.points[0], draftObject.points[1])}°`
-            : `${Math.round(draftObject.width)} × ${Math.round(draftObject.height)} · ${inkHoldCue.scalePercent}%`;
-        const badgeText = `${inkHoldCue.label} · ${sizeInfo} · Move to resize`;
+          activeDraft.type === 'line' && activeDraft.points && activeDraft.points.length >= 2
+            ? `${Math.round(Math.hypot(activeDraft.points[1][0] - activeDraft.points[0][0], activeDraft.points[1][1] - activeDraft.points[0][1]))} px · ${computeLineAngleDeg(activeDraft.points[0], activeDraft.points[1])}°`
+            : `${Math.round(activeDraft.width)} × ${Math.round(activeDraft.height)} · ${activeHoldCue.scalePercent}%`;
+        const badgeText = `${activeHoldCue.label} · ${sizeInfo} · Move to resize`;
 
         ctx.font = `600 ${11 * invZ}px Inter, system-ui, sans-serif`;
         const textW = ctx.measureText(badgeText).width;
@@ -604,7 +682,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
     // 2. Multi-point polygon / polylength / area preview
     if (multiPoints.length > 0) {
-      const previewPts = cursorWorld ? [...multiPoints, [cursorWorld.x, cursorWorld.y] as [number, number]] : multiPoints;
+      const previewPts = activeCursor ? [...multiPoints, [activeCursor.x, activeCursor.y] as [number, number]] : multiPoints;
       const previewObj = recalcMeasurementObject(
         {
           id: 'preview_multi',
@@ -640,14 +718,14 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
 
     // 3. Lasso selection polygon
-    if (lassoPoints.length > 1) {
+    if (activeLasso.length > 1) {
       ctx.save();
       ctx.strokeStyle = '#2563eb';
       ctx.fillStyle = 'rgba(37, 99, 235, 0.1)';
       ctx.lineWidth = 1.5 / viewport.zoom;
       ctx.setLineDash([5 / viewport.zoom, 4 / viewport.zoom]);
       ctx.beginPath();
-      lassoPoints.forEach(([x, y], i) => {
+      activeLasso.forEach(([x, y], i) => {
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
@@ -717,19 +795,18 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     viewport,
     pageLayout,
     activePage,
-    draftObject,
     multiPoints,
-    cursorWorld,
     activeTool,
     strokeColor,
     fillColor,
     strokeSize,
     lineStyle,
-    lassoPoints,
     selectedIds,
     themeMode,
-    inkHoldCue,
+    activeCanvasExportRef,
   ]);
+
+  renderActiveCanvasRef.current = renderActiveCanvas;
 
   useEffect(() => {
     renderActiveCanvas();
@@ -775,10 +852,26 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     const el = containerRef.current;
     if (!el) return;
 
+    let wheelRafId: number | null = null;
+    let pendingViewport: ViewportState | null = null;
+    const scheduleViewportUpdate = (nextVp: ViewportState) => {
+      pendingViewport = nextVp;
+      viewportRef.current = nextVp;
+      if (wheelRafId !== null) return;
+      wheelRafId = requestAnimationFrame(() => {
+        wheelRafId = null;
+        if (pendingViewport) {
+          const vpToEmit = pendingViewport;
+          pendingViewport = null;
+          onViewportChangeRef.current(vpToEmit);
+        }
+      });
+    };
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const rect = el.getBoundingClientRect();
-      const vp = viewportRef.current;
+      const vp = pendingViewport || viewportRef.current;
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
 
@@ -787,14 +880,14 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         const intensity = e.deltaMode === 1 ? 0.08 : 0.01;
         const rawFactor = Math.exp(-e.deltaY * intensity);
         const zoomFactor = Math.max(0.75, Math.min(1.35, rawFactor));
-        onViewportChangeRef.current(computeCursorZoomViewport(vp, mx, my, zoomFactor));
+        scheduleViewportUpdate(computeCursorZoomViewport(vp, mx, my, zoomFactor));
         return;
       }
 
       // Two-finger move / pan on trackpad (and scroll pan) in both slide and scroll view modes
       if (e.deltaX !== 0 || e.deltaY !== 0) {
         const lineScale = e.deltaMode === 1 ? 18 : 1;
-        onViewportChangeRef.current({
+        scheduleViewportUpdate({
           ...vp,
           x: vp.x - e.deltaX * lineScale,
           y: vp.y - e.deltaY * lineScale,
@@ -806,25 +899,26 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     let gestureBaseZoom = 1;
     const onGestureStart = (e: Event) => {
       e.preventDefault();
-      gestureBaseZoom = viewportRef.current.zoom;
+      gestureBaseZoom = (pendingViewport || viewportRef.current).zoom;
     };
     const onGestureChange = (e: Event) => {
       e.preventDefault();
       const ge = e as Event & { scale?: number; clientX?: number; clientY?: number };
       if (typeof ge.scale !== 'number' || !Number.isFinite(ge.scale)) return;
       const rect = el.getBoundingClientRect();
-      const vp = viewportRef.current;
+      const vp = pendingViewport || viewportRef.current;
       const targetZoom = Math.max(0.25, Math.min(4, gestureBaseZoom * ge.scale));
       const factor = targetZoom / vp.zoom;
       const mx = typeof ge.clientX === 'number' ? ge.clientX - rect.left : rect.width / 2;
       const my = typeof ge.clientY === 'number' ? ge.clientY - rect.top : rect.height / 2;
-      onViewportChangeRef.current(computeCursorZoomViewport(vp, mx, my, factor));
+      scheduleViewportUpdate(computeCursorZoomViewport(vp, mx, my, factor));
     };
 
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('gesturestart', onGestureStart, { passive: false });
     el.addEventListener('gesturechange', onGestureChange, { passive: false });
     return () => {
+      if (wheelRafId !== null) cancelAnimationFrame(wheelRafId);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('gesturestart', onGestureStart);
       el.removeEventListener('gesturechange', onGestureChange);
@@ -1282,7 +1376,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     if (interactionRef.current.mode === 'pinch') return;
     if (palmRejection && e.pointerType === 'touch') return;
     const pos = getLocalWorldPos(e.clientX, e.clientY);
-    setCursorWorld({ x: pos.x, y: pos.y });
+    cursorWorldRef.current = { x: pos.x, y: pos.y };
 
     // Throttled remote cursor emission (50ms)
     const now = Date.now();
@@ -1292,7 +1386,12 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
 
     const inter = interactionRef.current;
-    if (inter.mode === 'none') return;
+    if (inter.mode === 'none') {
+      if (multiPoints.length > 0) {
+        scheduleActiveCanvasRender();
+      }
+      return;
+    }
 
     if (inter.mode === 'pan') {
       onViewportChange({
@@ -1310,8 +1409,8 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
 
     if (inter.mode === 'lasso') {
-      lassoPointsRef.current = [...lassoPointsRef.current, [pos.x, pos.y]];
-      setLassoPoints(lassoPointsRef.current);
+      lassoPointsRef.current.push([pos.x, pos.y]);
+      scheduleActiveCanvasRender();
       return;
     }
 
@@ -1381,77 +1480,73 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       return;
     }
 
-    if (inter.mode === 'draw' && draftObject) {
+    const currentDraft = draftObjectRef.current;
+    if (inter.mode === 'draw' && currentDraft) {
       const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5;
-      setDraftObject((prev) =>
-        prev
-          ? {
-              ...prev,
-              points: [...(prev.points || []), [pos.x, pos.y, pressure]],
-            }
-          : null
-      );
-      if (draftObject.type === 'freehand' && inkToShapeEnabledRef.current) {
+      if (currentDraft.points) {
+        currentDraft.points.push([pos.x, pos.y, pressure]);
+      } else {
+        currentDraft.points = [[pos.x, pos.y, pressure]];
+      }
+      scheduleActiveCanvasRender();
+      if (currentDraft.type === 'freehand' && inkToShapeEnabledRef.current) {
         scheduleInkHoldCheck(e.clientX, e.clientY, pos.x, pos.y);
       }
       return;
     }
 
-    if (inter.mode === 'calibrate' && draftObject) {
+    if (inter.mode === 'calibrate' && currentDraft) {
       const endPt: [number, number] = e.shiftKey
         ? snapPointToAngle([inter.startWorldX, inter.startWorldY], [pos.x, pos.y], 15)
         : [pos.x, pos.y];
-      setDraftObject((prev) =>
-        prev
-          ? recalcMeasurementObject(
-              {
-                ...prev,
-                points: [[inter.startWorldX, inter.startWorldY], endPt],
-              },
-              activePage.scale
-            )
-          : null
+      draftObjectRef.current = recalcMeasurementObject(
+        {
+          ...currentDraft,
+          points: [[inter.startWorldX, inter.startWorldY], endPt],
+        },
+        activePage.scale
       );
+      scheduleActiveCanvasRender();
       return;
     }
 
-    if (inter.mode === 'shape' && draftObject) {
+    if (inter.mode === 'shape' && currentDraft) {
       const isLineLike = ['line', 'arrow', 'underline', 'strikethrough', 'measurement_length'].includes(
-        draftObject.type
+        currentDraft.type
       );
       if (isLineLike) {
         const shouldSnap =
           e.shiftKey ||
-          geometryKit.snapAngles && (draftObject.type === 'line' || draftObject.type === 'arrow' || draftObject.type === 'measurement_length') && e.altKey;
+          geometryKit.snapAngles && (currentDraft.type === 'line' || currentDraft.type === 'arrow' || currentDraft.type === 'measurement_length') && e.altKey;
         const endPt: [number, number] =
-          draftObject.type === 'underline' || draftObject.type === 'strikethrough'
+          currentDraft.type === 'underline' || currentDraft.type === 'strikethrough'
             ? [pos.x, inter.startWorldY]
             : shouldSnap
               ? snapPointToAngle([inter.startWorldX, inter.startWorldY], [pos.x, pos.y], 15)
               : [pos.x, pos.y];
 
         const nextObj: BoardObject = {
-          ...draftObject,
+          ...currentDraft,
           x: Math.min(inter.startWorldX, endPt[0]),
           y: Math.min(inter.startWorldY, endPt[1]),
           width: Math.abs(endPt[0] - inter.startWorldX),
           height: Math.abs(endPt[1] - inter.startWorldY),
           points: [[inter.startWorldX, inter.startWorldY], endPt],
         };
-        setDraftObject(
-          draftObject.type === 'measurement_length'
+        draftObjectRef.current =
+          currentDraft.type === 'measurement_length'
             ? recalcMeasurementObject(nextObj, activePage.scale)
-            : nextObj
-        );
+            : nextObj;
       } else {
-        setDraftObject({
-          ...draftObject,
+        draftObjectRef.current = {
+          ...currentDraft,
           x: Math.min(inter.startWorldX, pos.x),
           y: Math.min(inter.startWorldY, pos.y),
           width: Math.abs(pos.x - inter.startWorldX),
           height: Math.abs(pos.y - inter.startWorldY),
-        });
+        };
       }
+      scheduleActiveCanvasRender();
     }
   };
 
@@ -1625,6 +1720,23 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
   const activeEntryOffset = (pageLayout.find((e) => e.page.id === activePage.id)?.offsetY || 0);
 
+  // Memoize Mini-Map object geometry so panning/zooming only moves the viewport rect
+  const miniMapRects = useMemo(
+    () =>
+      activePage.objects.map((o) => {
+        const b = getObjectBounds(o);
+        return {
+          id: o.id,
+          x: b.minX,
+          y: b.minY,
+          width: Math.max(12, b.width),
+          height: Math.max(10, b.height),
+          fill: o.style.color || '#2563eb',
+        };
+      }),
+    [activePage.objects]
+  );
+
   return (
     <div
       ref={containerRef}
@@ -1679,15 +1791,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
               const height = obj.height * viewport.zoom;
 
               if (obj.type === 'math' && obj.latex) {
-                let html = '';
-                try {
-                  html = katex.renderToString(obj.latex, {
-                    throwOnError: false,
-                    displayMode: true,
-                  });
-                } catch {
-                  html = obj.latex;
-                }
+                const html = renderKatexCached(obj.latex);
                 return (
                   <div
                     key={obj.id}
@@ -2164,20 +2268,17 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                 });
               }}
             >
-              {activePage.objects.map((o) => {
-                const b = getObjectBounds(o);
-                return (
-                  <rect
-                    key={o.id}
-                    x={b.minX}
-                    y={b.minY}
-                    width={Math.max(12, b.width)}
-                    height={Math.max(10, b.height)}
-                    fill={o.style.color || '#2563eb'}
-                    opacity={0.55}
-                  />
-                );
-              })}
+              {miniMapRects.map((r) => (
+                <rect
+                  key={r.id}
+                  x={r.x}
+                  y={r.y}
+                  width={r.width}
+                  height={r.height}
+                  fill={r.fill}
+                  opacity={0.55}
+                />
+              ))}
               <rect
                 x={-viewport.x / viewport.zoom}
                 y={-viewport.y / viewport.zoom}

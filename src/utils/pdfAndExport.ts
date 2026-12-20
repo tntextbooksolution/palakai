@@ -1,5 +1,4 @@
 import getStroke from 'perfect-freehand';
-import { PDFDocument } from 'pdf-lib';
 import { BoardObject, BoardPage, ThemeMode, WhiteboardDocument } from '../types/whiteboard';
 import { createId } from './boardState';
 import { getLineDashPattern } from './geometryEngine';
@@ -458,6 +457,7 @@ export async function exportDocumentToPDF(
   doc: WhiteboardDocument,
   renderPageToDataUrl: (page: BoardPage) => Promise<string>
 ): Promise<Uint8Array> {
+  const { PDFDocument } = await import('pdf-lib');
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(doc.title);
   pdfDoc.setCreator('Palakai Studio');

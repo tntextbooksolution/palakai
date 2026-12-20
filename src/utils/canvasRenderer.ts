@@ -8,8 +8,91 @@ import {
 import { getLineDashPattern, getObjectBounds } from './geometryEngine';
 import { sampleFunction } from './mathParser';
 
-// Image & SVG cache for 60 FPS canvas rendering
+// Image, SVG, Path2D & graph curve caches for silky-smooth 60 FPS canvas rendering
 const imageCache = new Map<string, HTMLImageElement>();
+const freehandPathCache = new WeakMap<
+  NonNullable<BoardObject['points']>,
+  { len: number; size: number; path: Path2D }
+>();
+const calligraphyPathCache = new WeakMap<
+  NonNullable<BoardObject['points']>,
+  { len: number; size: number; path: Path2D }
+>();
+const graphCurveCache = new Map<string, ReturnType<typeof sampleFunction>>();
+const MAX_GRAPH_CACHE_ENTRIES = 64;
+
+function getCachedGraphSegments(
+  expression: string,
+  xMin: number,
+  xMax: number,
+  yMin: number,
+  yMax: number,
+  samples = 240
+) {
+  const key = `${expression}|${xMin}|${xMax}|${yMin}|${yMax}|${samples}`;
+  const hit = graphCurveCache.get(key);
+  if (hit) return hit;
+  const segments = sampleFunction(expression, xMin, xMax, yMin, yMax, samples);
+  if (graphCurveCache.size >= MAX_GRAPH_CACHE_ENTRIES) {
+    const oldestKey = graphCurveCache.keys().next().value;
+    if (oldestKey !== undefined) graphCurveCache.delete(oldestKey);
+  }
+  graphCurveCache.set(key, segments);
+  return segments;
+}
+
+function getCachedFreehandPath(
+  points: NonNullable<BoardObject['points']>,
+  size: number
+): Path2D {
+  const cached = freehandPathCache.get(points);
+  if (cached && cached.len === points.length && cached.size === size) {
+    return cached.path;
+  }
+  const strokeInput = points.map(([x, y, p]) => (p !== undefined ? [x, y, p] : [x, y]));
+  const stroke = getStroke(strokeInput, {
+    size: size * 2.1,
+    thinning: 0.55,
+    smoothing: 0.55,
+    streamline: 0.5,
+    simulatePressure: points.every((p) => p[2] === undefined || p[2] === 0.5),
+  });
+  const path = getSvgPathFromStroke(stroke);
+  freehandPathCache.set(points, { len: points.length, size, path });
+  return path;
+}
+
+function getCachedCalligraphyPath(
+  points: NonNullable<BoardObject['points']>,
+  size: number
+): Path2D {
+  const cached = calligraphyPathCache.get(points);
+  if (cached && cached.len === points.length && cached.size === size) {
+    return cached.path;
+  }
+  const path = new Path2D();
+  const nibW = Math.max(4, size * 2.6);
+  const nibH = Math.max(1.5, size * 0.55);
+  const nibAngle = -Math.PI / 4; // 45-degree calligraphy nib
+  for (let i = 1; i < points.length; i++) {
+    const [x0, y0, p0 = 0.5] = points[i - 1];
+    const [x1, y1, p1 = 0.5] = points[i];
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(1, Math.ceil(dist / 2));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const px = x0 + (x1 - x0) * t;
+      const py = y0 + (y1 - y0) * t;
+      const pr = 0.65 + (p0 + (p1 - p0) * t) * 0.7;
+      const rx = (nibW * pr) / 2;
+      const ry = (nibH * pr) / 2;
+      path.moveTo(px + rx * Math.cos(nibAngle), py + rx * Math.sin(nibAngle));
+      path.ellipse(px, py, rx, ry, nibAngle, 0, Math.PI * 2);
+    }
+  }
+  calligraphyPathCache.set(points, { len: points.length, size, path });
+  return path;
+}
 
 export function getCachedImage(src: string, onLoad?: () => void): HTMLImageElement | null {
   const existing = imageCache.get(src);
@@ -280,10 +363,10 @@ function drawGraphObject(
     ctx.stroke();
   }
 
-  // Curves
+  // Curves (cached to avoid re-parsing expressions on every pan/zoom)
   for (const eq of cfg.equations) {
     if (!eq.visible || !eq.expression.trim()) continue;
-    const segments = sampleFunction(eq.expression, cfg.xMin, cfg.xMax, cfg.yMin, cfg.yMax, 240);
+    const segments = getCachedGraphSegments(eq.expression, cfg.xMin, cfg.xMax, cfg.yMin, cfg.yMax, 240);
     ctx.strokeStyle = eq.color;
     ctx.lineWidth = 2.6;
     ctx.lineJoin = 'round';
@@ -401,46 +484,17 @@ export function drawBoardObject(
     case 'freehand':
     case 'signature': {
       if (obj.points && obj.points.length > 0) {
-        const strokeInput = obj.points.map(([x, y, p]) => (p !== undefined ? [x, y, p] : [x, y]));
-        const stroke = getStroke(strokeInput, {
-          size: obj.style.size * 2.1,
-          thinning: 0.55,
-          smoothing: 0.55,
-          streamline: 0.5,
-          simulatePressure: obj.points.every((p) => p[2] === undefined || p[2] === 0.5),
-        });
         ctx.fillStyle = adaptInkColor(obj.style.color);
-        ctx.fill(getSvgPathFromStroke(stroke));
+        ctx.fill(getCachedFreehandPath(obj.points, obj.style.size));
       }
       break;
     }
 
     case 'calligraphy': {
-      // Angled calligraphic chisel nib simulation via tilted elliptical stamps + freehand ribbon
+      // Single cached Path2D with rotated elliptical nib stamps (avoids hundreds of save/restore calls)
       if (obj.points && obj.points.length > 1) {
         ctx.fillStyle = adaptInkColor(obj.style.color);
-        const nibW = Math.max(4, obj.style.size * 2.6);
-        const nibH = Math.max(1.5, obj.style.size * 0.55);
-        const nibAngle = -Math.PI / 4; // 45-degree calligraphy nib
-        for (let i = 1; i < obj.points.length; i++) {
-          const [x0, y0, p0 = 0.5] = obj.points[i - 1];
-          const [x1, y1, p1 = 0.5] = obj.points[i];
-          const dist = Math.hypot(x1 - x0, y1 - y0);
-          const steps = Math.max(1, Math.ceil(dist / 1.5));
-          for (let s = 0; s <= steps; s++) {
-            const t = s / steps;
-            const px = x0 + (x1 - x0) * t;
-            const py = y0 + (y1 - y0) * t;
-            const pr = 0.65 + (p0 + (p1 - p0) * t) * 0.7;
-            ctx.save();
-            ctx.translate(px, py);
-            ctx.rotate(nibAngle);
-            ctx.beginPath();
-            ctx.ellipse(0, 0, (nibW * pr) / 2, (nibH * pr) / 2, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-        }
+        ctx.fill(getCachedCalligraphyPath(obj.points, obj.style.size));
       }
       break;
     }

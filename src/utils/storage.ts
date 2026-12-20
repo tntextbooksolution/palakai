@@ -7,9 +7,13 @@ const STORE_LIBRARY = 'markup_library';
 const ACTIVE_DOC_KEY = 'active_whiteboard_doc';
 const CUSTOM_LIB_KEY = 'custom_markup_items';
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      dbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
@@ -23,9 +27,23 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_LIBRARY);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
   });
+  return dbPromise;
 }
 
 export async function saveDocumentOffline(doc: WhiteboardDocument): Promise<void> {
@@ -37,7 +55,6 @@ export async function saveDocumentOffline(doc: WhiteboardDocument): Promise<void
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {
     try {
       localStorage.setItem(ACTIVE_DOC_KEY, JSON.stringify(doc));
@@ -56,7 +73,6 @@ export async function loadDocumentOffline(): Promise<WhiteboardDocument | null> 
       req.onsuccess = () => resolve((req.result as WhiteboardDocument) || null);
       req.onerror = () => reject(req.error);
     });
-    db.close();
     if (result && Array.isArray(result.pages) && result.pages.length > 0) {
       return result;
     }
@@ -87,7 +103,6 @@ export async function saveCustomLibrary(items: MarkupLibraryItem[]): Promise<voi
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {
     try {
       localStorage.setItem(CUSTOM_LIB_KEY, JSON.stringify(items));
@@ -106,7 +121,6 @@ export async function loadCustomLibrary(): Promise<MarkupLibraryItem[]> {
       req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
       req.onerror = () => reject(req.error);
     });
-    db.close();
     return result;
   } catch {
     try {

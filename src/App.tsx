@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -68,19 +68,41 @@ import { useClassroomSocket } from './hooks/useClassroomSocket';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { ToolRail } from './components/ToolRail';
 import { WhiteboardCanvas } from './components/WhiteboardCanvas';
-import { DocumentBuilderPanel } from './components/DocumentBuilderPanel';
-import { AnnotationHistoryPanel } from './components/AnnotationHistoryPanel';
-import { StemStudioPanel } from './components/StemStudioPanel';
-import { MarkupLibraryPanel } from './components/MarkupLibraryPanel';
-import { ClassroomPanel } from './components/ClassroomPanel';
-import { AIAssistantPanel } from './components/AIAssistantPanel';
 import {
   RecordingHeaderBar,
   RecordingOverlays,
   RecordingStudioPanel,
 } from './components/RecordingStudio';
-import { ExportModal } from './components/ExportModal';
 import { useVideoRecorder } from './hooks/useVideoRecorder';
+
+// Lazy-load secondary drawers & modals so initial page load on static hosting is super fast
+const DocumentBuilderPanel = lazy(() =>
+  import('./components/DocumentBuilderPanel').then((m) => ({ default: m.DocumentBuilderPanel }))
+);
+const AnnotationHistoryPanel = lazy(() =>
+  import('./components/AnnotationHistoryPanel').then((m) => ({ default: m.AnnotationHistoryPanel }))
+);
+const StemStudioPanel = lazy(() =>
+  import('./components/StemStudioPanel').then((m) => ({ default: m.StemStudioPanel }))
+);
+const MarkupLibraryPanel = lazy(() =>
+  import('./components/MarkupLibraryPanel').then((m) => ({ default: m.MarkupLibraryPanel }))
+);
+const ClassroomPanel = lazy(() =>
+  import('./components/ClassroomPanel').then((m) => ({ default: m.ClassroomPanel }))
+);
+const AIAssistantPanel = lazy(() =>
+  import('./components/AIAssistantPanel').then((m) => ({ default: m.AIAssistantPanel }))
+);
+const ExportModal = lazy(() =>
+  import('./components/ExportModal').then((m) => ({ default: m.ExportModal }))
+);
+
+const PanelFallback = () => (
+  <div className="flex items-center justify-center h-full text-xs text-slate-400">
+    Loading...
+  </div>
+);
 
 function getInitialUrlParams() {
   const params = new URLSearchParams(window.location.search);
@@ -761,6 +783,7 @@ export default function App() {
               </button>
             </div>
             <div className="flex-1 min-h-0">
+              <Suspense fallback={<PanelFallback />}>
               {sidePanel === 'pages' && (
                 <DocumentBuilderPanel
                   pages={doc.pages}
@@ -873,6 +896,7 @@ export default function App() {
                   onSetReplayLimit={setReplayLimit}
                 />
               )}
+              </Suspense>
             </div>
           </aside>
         )}
@@ -881,15 +905,19 @@ export default function App() {
       {/* Brief countdown & optional draggable Webcam PiP Bubble */}
       <RecordingOverlays recorder={recorder} />
 
-      {/* Multi-Format Export Modal */}
-      <ExportModal
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        document={doc}
-        activePage={activePage}
-        themeMode={themeMode}
-        roomId={roomId}
-      />
+      {/* Multi-Format Export Modal (lazy-loaded on demand) */}
+      {exportOpen && (
+        <Suspense fallback={null}>
+          <ExportModal
+            open={exportOpen}
+            onClose={() => setExportOpen(false)}
+            document={doc}
+            activePage={activePage}
+            themeMode={themeMode}
+            roomId={roomId}
+          />
+        </Suspense>
+      )}
 
       {/* Offline Status & Transient Feedback Toast */}
       <OfflineIndicator />
