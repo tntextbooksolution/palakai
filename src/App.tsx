@@ -17,9 +17,11 @@ import {
   CurtainState,
   GeometryKitState,
   LineStyle,
+  LiveCursorState,
   MarkupLibraryItem,
   PageScale,
   SidePanelTab,
+  StylusButtonMode,
   ThemeMode,
   ToolbarDock,
   ToolId,
@@ -139,6 +141,7 @@ export default function App() {
   const [fontSize] = useState(16);
   const [inkToShape, setInkToShape] = useState(false);
   const [palmRejection, setPalmRejection] = useState(false);
+  const [stylusButtonMode, setStylusButtonMode] = useState<StylusButtonMode>('toggle');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // STEM Virtual Geometry Kit & Presentation Curtain
@@ -170,6 +173,7 @@ export default function App() {
   const [userRole, setUserRole] = useState<'teacher' | 'student'>(urlInit.current.role);
   const canvasExportRef = useRef<HTMLCanvasElement | null>(null);
   const activeCanvasExportRef = useRef<HTMLCanvasElement | null>(null);
+  const liveCursorRef = useRef<LiveCursorState | null>(null);
   const hydratedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
@@ -199,6 +203,7 @@ export default function App() {
     replayLimit,
     getCanvasElement: getStaticCanvasElement,
     getActiveCanvasElement,
+    liveCursorRef,
     onRecordingStarted: handleRecordingStarted,
     onRecordingStopped: handleRecordingStopped,
   });
@@ -540,8 +545,8 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Slim 3-Zone Top Header Bar */}
-      <header className="h-12 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 shrink-0 z-30">
+      {/* Slim 3-Zone Top Header Bar (responsive for tablets) */}
+      <header className="h-13 flex items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 sm:px-3 shrink-0 z-30 overflow-x-auto">
         {/* Zone 1: Brand + Document Title + Slide Stepper */}
         <div className="flex items-center gap-3 min-w-0 shrink-0">
           <div className="flex items-center gap-2 shrink-0">
@@ -563,7 +568,7 @@ export default function App() {
                 present: { ...prev.present, title: e.target.value },
               }))
             }
-            className="w-32 lg:w-48 truncate rounded px-1.5 py-0.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800 focus:bg-slate-100 dark:focus:bg-slate-800 focus:outline-none"
+            className="hidden sm:block w-28 lg:w-48 truncate rounded px-1.5 py-0.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800 focus:bg-slate-100 dark:focus:bg-slate-800 focus:outline-none"
           />
 
           <div className="hidden md:flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-1 py-0.5 text-xs">
@@ -695,6 +700,18 @@ export default function App() {
         }
         palmRejection={palmRejection}
         onTogglePalmRejection={() => setPalmRejection((v) => !v)}
+        stylusButtonMode={stylusButtonMode}
+        onToggleStylusButtonMode={() => {
+          setStylusButtonMode((prev) => {
+            const next = prev === 'toggle' ? 'hold' : 'toggle';
+            showToast(
+              next === 'toggle'
+                ? 'Stylus button: Click to toggle Pen ↔ Eraser'
+                : 'Stylus button: Hold to erase, release for Pen'
+            );
+            return next;
+          });
+        }}
         pageScale={activePage.scale}
         onSelectScalePreset={(scale) => handleCalibrateScale(activePage.id, scale)}
         backgroundPattern={activePage.background}
@@ -727,6 +744,12 @@ export default function App() {
           fontSize={fontSize}
           inkToShapeEnabled={inkToShape}
           palmRejection={palmRejection}
+          stylusButtonMode={stylusButtonMode}
+          onSelectTool={setActiveTool}
+          onStylusToolToggle={(nextTool) => {
+            showToast(nextTool === 'eraser' ? 'Stylus: Eraser' : 'Stylus: Pen');
+          }}
+          liveCursorRef={liveCursorRef}
           frozenForStudent={frozenForStudent}
           selectedIds={selectedIds}
           onSelectIds={setSelectedIds}
@@ -770,7 +793,7 @@ export default function App() {
         {sidePanel && (
           <aside
             aria-label={`${sidePanel} panel`}
-            className="w-80 max-w-[88vw] h-full border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col shrink-0 z-20"
+            className="w-80 sm:w-[340px] max-w-[92vw] h-full border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col shrink-0 z-20"
           >
             <div className="flex items-center justify-end px-2 pt-1.5">
               <button

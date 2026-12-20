@@ -130,6 +130,100 @@ export function computePageFitRect(
   return { drawX, drawY, drawW, drawH, scale };
 }
 
+export interface RecordingCameraState {
+  zoom: number;
+  focusX: number;
+  focusY: number;
+}
+
+/**
+ * Computes the smooth target recording camera (zoom + page-local focus point)
+ * from the teacher's live viewport so zooming in on a tablet produces cinematic
+ * zoom-in / zoom-out animations in the recorded video without black bars.
+ */
+export function computeRecordingCameraTarget(params: {
+  viewport: { x: number; y: number; zoom: number };
+  viewCssW: number;
+  viewCssH: number;
+  pageWidth: number;
+  pageHeight: number;
+  pageOffsetY: number;
+  followZoom: boolean;
+}): RecordingCameraState {
+  const { viewport, viewCssW, viewCssH, pageWidth, pageHeight, pageOffsetY, followZoom } = params;
+  const baseCenter: RecordingCameraState = {
+    zoom: 1,
+    focusX: pageWidth / 2,
+    focusY: pageHeight / 2,
+  };
+  if (
+    !followZoom ||
+    viewCssW <= 0 ||
+    viewCssH <= 0 ||
+    pageWidth <= 0 ||
+    pageHeight <= 0 ||
+    viewport.zoom <= 0
+  ) {
+    return baseCenter;
+  }
+
+  // Baseline zoom where the full page fits neatly in the teacher's screen
+  const fitZoom = Math.min(viewCssW / pageWidth, viewCssH / pageHeight);
+  const relZoom = viewport.zoom / Math.max(0.05, fitZoom);
+
+  // When viewing the whole slide (within 8% of fit), stay locked to crisp full-page framing
+  if (relZoom <= 1.08) {
+    return baseCenter;
+  }
+
+  const clampedZoom = Math.min(4, Math.max(1, relZoom));
+  // Page-local world coordinate currently at the center of the teacher's screen
+  const centerWorldX = (viewCssW / 2 - viewport.x) / viewport.zoom;
+  const centerWorldY = (viewCssH / 2 - viewport.y) / viewport.zoom - pageOffsetY;
+
+  // Clamp focus inside page so recording never reveals empty outer margins
+  const halfVisibleW = pageWidth / (2 * clampedZoom);
+  const halfVisibleH = pageHeight / (2 * clampedZoom);
+  const focusX = Math.max(halfVisibleW, Math.min(pageWidth - halfVisibleW, centerWorldX));
+  const focusY = Math.max(halfVisibleH, Math.min(pageHeight - halfVisibleH, centerWorldY));
+
+  return { zoom: clampedZoom, focusX, focusY };
+}
+
+/**
+ * Converts an animated camera state into the exact virtual full-page destRect on the video canvas.
+ */
+export function computeAnimatedCameraDestRect(
+  pageWidth: number,
+  pageHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+  camera: RecordingCameraState
+): PageFitRect {
+  const baseFit = computePageFitRect(pageWidth, pageHeight, targetWidth, targetHeight);
+  const camZoom = Math.max(1, Math.min(4, camera.zoom));
+  const scale = baseFit.scale * camZoom;
+  const drawW = pageWidth * scale;
+  const drawH = pageHeight * scale;
+
+  // Keep page covering full frame horizontally/vertically whenever zoomed >= 1
+  let drawX = targetWidth / 2 - camera.focusX * scale;
+  let drawY = targetHeight / 2 - camera.focusY * scale;
+
+  if (drawW >= targetWidth) {
+    drawX = Math.min(0, Math.max(targetWidth - drawW, drawX));
+  } else {
+    drawX = (targetWidth - drawW) / 2;
+  }
+  if (drawH >= targetHeight) {
+    drawY = Math.min(0, Math.max(targetHeight - drawH, drawY));
+  } else {
+    drawY = (targetHeight - drawH) / 2;
+  }
+
+  return { drawX, drawY, drawW, drawH, scale };
+}
+
 export interface ActiveCanvasCropParams {
   canvasWidth: number;
   canvasHeight: number;

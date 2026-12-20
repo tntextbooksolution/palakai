@@ -21,8 +21,10 @@ import {
   CurtainState,
   GeometryKitState,
   LineStyle,
+  LiveCursorState,
   MeasurementUnit,
   PageScale,
+  StylusButtonMode,
   ThemeMode,
   ToolId,
   ViewMode,
@@ -70,6 +72,10 @@ interface WhiteboardCanvasProps {
   fontSize: number;
   inkToShapeEnabled: boolean;
   palmRejection: boolean;
+  stylusButtonMode: StylusButtonMode;
+  onSelectTool: (tool: ToolId) => void;
+  onStylusToolToggle?: (nextTool: ToolId) => void;
+  liveCursorRef?: React.MutableRefObject<LiveCursorState | null>;
   frozenForStudent: boolean;
   selectedIds: string[];
   onSelectIds: (ids: string[]) => void;
@@ -136,6 +142,10 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   fontSize,
   inkToShapeEnabled,
   palmRejection,
+  stylusButtonMode,
+  onSelectTool,
+  onStylusToolToggle,
+  liveCursorRef,
   frozenForStudent,
   selectedIds,
   onSelectIds,
@@ -162,6 +172,62 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const liveCursorDomRef = useRef<HTMLDivElement | null>(null);
+  const stylusBarrelDownRef = useRef(false);
+  const stylusTailActiveRef = useRef(false);
+  const stylusPrevToolRef = useRef<ToolId>('pen');
+  const activeToolRef = useRef<ToolId>(activeTool);
+  activeToolRef.current = activeTool;
+  const stylusButtonModeRef = useRef<StylusButtonMode>(stylusButtonMode);
+  stylusButtonModeRef.current = stylusButtonMode;
+
+  const updateLiveCursorOverlay = useCallback(
+    (
+      screenX: number,
+      screenY: number,
+      worldX: number,
+      worldY: number,
+      visible: boolean,
+      pressed: boolean,
+      pointerType: string,
+      toolOverride?: ToolId
+    ) => {
+      const tool = toolOverride ?? activeToolRef.current;
+      if (liveCursorRef) {
+        liveCursorRef.current = {
+          visible,
+          x: worldX,
+          y: worldY,
+          pageId: activePage.id,
+          tool,
+          color: strokeColor,
+          size: strokeSize,
+          pressed,
+          pointerType,
+          updatedAt: performance.now(),
+        };
+      }
+      const el = liveCursorDomRef.current;
+      if (!el) return;
+      if (!visible || pointerType === 'touch') {
+        el.style.opacity = '0';
+        return;
+      }
+      el.style.opacity = '1';
+      el.style.transform = `translate3d(${screenX}px, ${screenY}px, 0)`;
+      el.dataset.pressed = pressed ? 'true' : 'false';
+      el.dataset.tool = tool;
+    },
+    [activePage.id, liveCursorRef, strokeColor, strokeSize]
+  );
+
+  const toggleStylusPenEraser = useCallback(() => {
+    const curr = activeToolRef.current;
+    const next: ToolId = curr === 'eraser' ? 'pen' : 'eraser';
+    onSelectTool(next);
+    onStylusToolToggle?.(next);
+    return next;
+  }, [onSelectTool, onStylusToolToggle]);
 
   const [containerSize, setContainerSize] = useState({ width: 1200, height: 760 });
   const containerMeasuredRef = useRef(false);
@@ -1028,6 +1094,45 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
     if (palmRejection && e.pointerType === 'touch') return;
     const pos = getLocalWorldPos(e.clientX, e.clientY);
+    let effectiveTool: ToolId = activeToolRef.current;
+
+    // Stylus hardware eraser tail tip (button === 5 / buttons & 32)
+    if (e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0)) {
+      if (!stylusTailActiveRef.current) {
+        stylusTailActiveRef.current = true;
+        if (activeToolRef.current !== 'eraser') {
+          stylusPrevToolRef.current = activeToolRef.current;
+          onSelectTool('eraser');
+          onStylusToolToggle?.('eraser');
+        }
+      }
+      effectiveTool = 'eraser';
+    }
+
+    // Stylus barrel/side button (button === 2 / buttons & 2) -> Pen ↔ Eraser
+    if (e.pointerType === 'pen' && (e.button === 2 || (e.buttons & 2) !== 0)) {
+      e.preventDefault();
+      if (!stylusBarrelDownRef.current) {
+        stylusBarrelDownRef.current = true;
+        if (stylusButtonModeRef.current === 'toggle') {
+          effectiveTool = toggleStylusPenEraser();
+        } else {
+          if (activeToolRef.current !== 'eraser') {
+            stylusPrevToolRef.current = activeToolRef.current;
+            onSelectTool('eraser');
+            onStylusToolToggle?.('eraser');
+          }
+          effectiveTool = 'eraser';
+        }
+      } else if (stylusButtonModeRef.current === 'hold') {
+        effectiveTool = 'eraser';
+      }
+    }
+
+    if (pos.screenX !== undefined && pos.screenY !== undefined) {
+      updateLiveCursorOverlay(pos.screenX, pos.screenY, pos.x, pos.y, true, true, e.pointerType, effectiveTool);
+    }
+
     try {
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     } catch {
@@ -1035,7 +1140,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
 
     // Pan with hand tool, Spacebar, or middle mouse button
-    if (activeTool === 'hand' || spacePressed || e.button === 1) {
+    if (effectiveTool === 'hand' || spacePressed || e.button === 1) {
       interactionRef.current = {
         mode: 'pan',
         startScreenX: e.clientX,
@@ -1048,7 +1153,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       return;
     }
 
-    if (activeTool === 'laser') {
+    if (effectiveTool === 'laser') {
       interactionRef.current.mode = 'laser';
       laserTrailRef.current.push({ x: pos.x, y: pos.y, time: performance.now() });
       renderActiveCanvas();
@@ -1058,7 +1163,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     if (frozenForStudent) return;
 
     // Select tool
-    if (activeTool === 'select') {
+    if (effectiveTool === 'select') {
       // Check resize handle on currently selected object first
       if (selectedIds.length === 1) {
         const selObj = activePage.objects.find((o) => o.id === selectedIds[0]);
@@ -1136,8 +1241,8 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       return;
     }
 
-    // Object Eraser
-    if (activeTool === 'eraser') {
+    // Object Eraser (also triggered directly by stylus barrel/tail button)
+    if (effectiveTool === 'eraser') {
       const sortedTopDown = [...activePage.objects].sort((a, b) => b.layer - a.layer);
       const hit = sortedTopDown.find((o) => !o.locked && isPointInsideObject(pos.x, pos.y, o, 10 / viewport.zoom));
       if (hit) {
@@ -1248,19 +1353,19 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
     // Freehand Ink / Calligraphy / Highlighter / Signature
     if (
-      activeTool === 'pen' ||
-      activeTool === 'calligraphy' ||
-      activeTool === 'highlighter' ||
-      activeTool === 'signature'
+      effectiveTool === 'pen' ||
+      effectiveTool === 'calligraphy' ||
+      effectiveTool === 'highlighter' ||
+      effectiveTool === 'signature'
     ) {
       clearInkHold();
       const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5;
       const objType =
-        activeTool === 'pen'
+        effectiveTool === 'pen'
           ? 'freehand'
-          : activeTool === 'calligraphy'
+          : effectiveTool === 'calligraphy'
             ? 'calligraphy'
-            : activeTool === 'highlighter'
+            : effectiveTool === 'highlighter'
               ? 'highlighter'
               : 'signature';
       interactionRef.current = {
@@ -1284,13 +1389,13 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         createdAt: Date.now(),
         author: 'Instructor',
         style: {
-          color: activeTool === 'highlighter' ? (strokeColor === '#0f172a' ? '#fde047' : strokeColor) : strokeColor,
-          size: activeTool === 'highlighter' ? Math.max(16, strokeSize * 4) : strokeSize,
-          opacity: activeTool === 'highlighter' ? 0.5 : strokeOpacity,
-          behindText: activeTool === 'highlighter',
+          color: effectiveTool === 'highlighter' ? (strokeColor === '#0f172a' ? '#fde047' : strokeColor) : strokeColor,
+          size: effectiveTool === 'highlighter' ? Math.max(16, strokeSize * 4) : strokeSize,
+          opacity: effectiveTool === 'highlighter' ? 0.5 : strokeOpacity,
+          behindText: effectiveTool === 'highlighter',
         },
-        tags: activeTool === 'signature' ? ['signature'] : [objType],
-        label: activeTool === 'signature' ? 'Handwritten Signature' : undefined,
+        tags: effectiveTool === 'signature' ? ['signature'] : [objType],
+        label: effectiveTool === 'signature' ? 'Handwritten Signature' : undefined,
         points: [[pos.x, pos.y, pressure]],
       });
       return;
@@ -1378,6 +1483,53 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     const pos = getLocalWorldPos(e.clientX, e.clientY);
     cursorWorldRef.current = { x: pos.x, y: pos.y };
 
+    // Handle stylus barrel button pressed/released during hover on tablets (S-Pen, Wacom, Surface)
+    if (e.pointerType === 'pen') {
+      const barrelPressed = (e.buttons & 2) !== 0;
+      const tailPressed = (e.buttons & 32) !== 0;
+      if (tailPressed && !stylusTailActiveRef.current) {
+        stylusTailActiveRef.current = true;
+        if (activeToolRef.current !== 'eraser') {
+          stylusPrevToolRef.current = activeToolRef.current;
+          onSelectTool('eraser');
+          onStylusToolToggle?.('eraser');
+        }
+      } else if (!tailPressed && stylusTailActiveRef.current) {
+        stylusTailActiveRef.current = false;
+        onSelectTool(stylusPrevToolRef.current);
+        onStylusToolToggle?.(stylusPrevToolRef.current);
+      }
+
+      if (barrelPressed && !stylusBarrelDownRef.current) {
+        stylusBarrelDownRef.current = true;
+        if (stylusButtonModeRef.current === 'toggle') {
+          toggleStylusPenEraser();
+        } else if (activeToolRef.current !== 'eraser') {
+          stylusPrevToolRef.current = activeToolRef.current;
+          onSelectTool('eraser');
+          onStylusToolToggle?.('eraser');
+        }
+      } else if (!barrelPressed && stylusBarrelDownRef.current) {
+        stylusBarrelDownRef.current = false;
+        if (stylusButtonModeRef.current === 'hold' && !stylusTailActiveRef.current) {
+          onSelectTool(stylusPrevToolRef.current);
+          onStylusToolToggle?.(stylusPrevToolRef.current);
+        }
+      }
+    }
+
+    if (pos.screenX !== undefined && pos.screenY !== undefined) {
+      updateLiveCursorOverlay(
+        pos.screenX,
+        pos.screenY,
+        pos.x,
+        pos.y,
+        true,
+        e.buttons !== 0,
+        e.pointerType
+      );
+    }
+
     // Throttled remote cursor emission (50ms)
     const now = Date.now();
     if (onCursorMove && now - lastCursorEmitRef.current > 50) {
@@ -1453,7 +1605,13 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       return;
     }
 
-    if (inter.mode === 'draw' && activeTool === 'eraser') {
+    if (
+      inter.mode === 'draw' &&
+      !draftObjectRef.current &&
+      (activeTool === 'eraser' ||
+        stylusTailActiveRef.current ||
+        (stylusBarrelDownRef.current && stylusButtonModeRef.current === 'hold'))
+    ) {
       const hit = [...activePage.objects]
         .sort((a, b) => b.layer - a.layer)
         .find((o) => !o.locked && isPointInsideObject(pos.x, pos.y, o, 10 / viewport.zoom));
@@ -1482,11 +1640,23 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
     const currentDraft = draftObjectRef.current;
     if (inter.mode === 'draw' && currentDraft) {
-      const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5;
-      if (currentDraft.points) {
-        currentDraft.points.push([pos.x, pos.y, pressure]);
+      if (!currentDraft.points) {
+        currentDraft.points = [];
+      }
+      // Use coalesced high-frequency stylus events for silky-smooth handwriting on tablets
+      const coalesced =
+        e.pointerType === 'pen' && typeof e.nativeEvent.getCoalescedEvents === 'function'
+          ? e.nativeEvent.getCoalescedEvents()
+          : [];
+      if (coalesced.length > 0) {
+        for (const ce of coalesced) {
+          const cp = getLocalWorldPos(ce.clientX, ce.clientY);
+          const pr = ce.pressure || e.pressure || 0.5;
+          currentDraft.points.push([cp.x, cp.y, pr]);
+        }
       } else {
-        currentDraft.points = [[pos.x, pos.y, pressure]];
+        const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5;
+        currentDraft.points.push([pos.x, pos.y, pressure]);
       }
       scheduleActiveCanvasRender();
       if (currentDraft.type === 'freehand' && inkToShapeEnabledRef.current) {
@@ -1569,6 +1739,30 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       interactionRef.current.mode = 'none';
       setDraftObject(null);
       return;
+    }
+
+    if (e && e.pointerType === 'pen') {
+      const pos = getLocalWorldPos(e.clientX, e.clientY);
+      if ((e.buttons & 2) === 0 && stylusBarrelDownRef.current) {
+        stylusBarrelDownRef.current = false;
+        if (stylusButtonModeRef.current === 'hold' && !stylusTailActiveRef.current) {
+          onSelectTool(stylusPrevToolRef.current);
+          onStylusToolToggle?.(stylusPrevToolRef.current);
+        }
+      }
+      if ((e.buttons & 32) === 0 && stylusTailActiveRef.current) {
+        stylusTailActiveRef.current = false;
+        onSelectTool(stylusPrevToolRef.current);
+        onStylusToolToggle?.(stylusPrevToolRef.current);
+      }
+      if (pos.screenX !== undefined && pos.screenY !== undefined) {
+        updateLiveCursorOverlay(pos.screenX, pos.screenY, pos.x, pos.y, true, false, e.pointerType);
+      }
+    } else if (e && e.pointerType === 'mouse') {
+      const pos = getLocalWorldPos(e.clientX, e.clientY);
+      if (pos.screenX !== undefined && pos.screenY !== undefined) {
+        updateLiveCursorOverlay(pos.screenX, pos.screenY, pos.x, pos.y, true, false, e.pointerType);
+      }
     }
 
     const inter = { ...interactionRef.current };
@@ -1836,12 +2030,53 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       <canvas
         ref={activeCanvasRef}
         data-testid="whiteboard-active-canvas"
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onPointerLeave={() => {
+          if (liveCursorRef?.current) {
+            liveCursorRef.current.visible = false;
+          }
+          if (liveCursorDomRef.current) {
+            liveCursorDomRef.current.style.opacity = '0';
+          }
+        }}
         className="absolute inset-0 w-full h-full z-10 touch-none"
       />
+
+      {/* Hardware-accelerated live cursor / pen-nib tracker (zero React re-renders) */}
+      <div
+        ref={liveCursorDomRef}
+        aria-hidden="true"
+        style={{
+          opacity: 0,
+          left: 0,
+          top: 0,
+          transform: 'translate3d(-999px, -999px, 0)',
+          willChange: 'transform, opacity',
+        }}
+        className="pointer-events-none absolute z-20 -ml-2 -mt-2 transition-opacity duration-75"
+      >
+        <div
+          className={`flex items-center justify-center rounded-full border-2 shadow-sm ${
+            activeTool === 'eraser'
+              ? 'w-6 h-6 -ml-1 -mt-1 border-dashed border-red-500 bg-white/40'
+              : activeTool === 'laser'
+                ? 'w-4 h-4 border-white bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.85)]'
+                : 'w-4 h-4 border-white'
+          }`}
+          style={
+            activeTool === 'eraser' || activeTool === 'laser'
+              ? undefined
+              : {
+                  backgroundColor: strokeColor === '#ffffff' ? '#2563eb' : strokeColor,
+                  boxShadow: '0 0 0 1px rgba(15,23,42,0.35), 0 2px 6px rgba(15,23,42,0.2)',
+                }
+          }
+        />
+      </div>
 
       {/* Remote Collaborator Cursors */}
       <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
@@ -2247,11 +2482,11 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         </div>
       )}
 
-      {/* Bottom-Right Compact Mini-Map Navigator (zero collision with left ToolRail) */}
+      {/* Bottom-Right Compact Mini-Map Navigator (responsive for tablet screens) */}
       {showMiniMap && (
         <div
           aria-label="Board Mini-Map Navigator"
-          className="absolute bottom-3 right-3 z-20 w-40 h-28 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-md backdrop-blur-sm"
+          className="hidden sm:block absolute bottom-3 right-3 z-20 w-32 h-24 md:w-40 md:h-28 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-md backdrop-blur-sm"
         >
           <div className="relative w-full h-full rounded bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <svg
@@ -2293,10 +2528,10 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         </div>
       )}
 
-      {/* Bottom-Left Compact Zoom Bar (cleanly offset from left ToolRail) */}
+      {/* Bottom-Left Compact Zoom Bar (tablet touch-sized, cleanly offset from left ToolRail) */}
       <div
         className={`absolute bottom-3 z-20 flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-2 py-1 shadow-sm backdrop-blur-sm text-xs ${
-          toolbarDock === 'left' ? 'left-[68px]' : 'left-3'
+          toolbarDock === 'left' ? 'left-[66px]' : 'left-3'
         }`}
       >
           <button

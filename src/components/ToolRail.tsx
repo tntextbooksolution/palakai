@@ -39,6 +39,7 @@ import {
   BackgroundPattern,
   LineStyle,
   PageScale,
+  StylusButtonMode,
   ToolbarDock,
   ToolId,
 } from '../types/whiteboard';
@@ -61,6 +62,8 @@ interface ToolRailProps {
   onToggleInkToShape: () => void;
   palmRejection: boolean;
   onTogglePalmRejection: () => void;
+  stylusButtonMode: StylusButtonMode;
+  onToggleStylusButtonMode: () => void;
   pageScale: PageScale;
   onSelectScalePreset: (scale: PageScale) => void;
   backgroundPattern: BackgroundPattern;
@@ -162,6 +165,8 @@ export const ToolRail: React.FC<ToolRailProps> = ({
   onToggleInkToShape,
   palmRejection,
   onTogglePalmRejection,
+  stylusButtonMode,
+  onToggleStylusButtonMode,
   pageScale,
   onSelectScalePreset,
   backgroundPattern,
@@ -176,14 +181,14 @@ export const ToolRail: React.FC<ToolRailProps> = ({
 
   return (
     <>
-      {/* Contextual Top Property Strip */}
+      {/* Contextual Top Property Strip (touch-friendly on tablets) */}
       <div
         role="toolbar"
         aria-label="Tool properties"
-        className="flex items-center gap-3 overflow-x-auto border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs shrink-0"
+        className="flex items-center gap-2.5 sm:gap-3 overflow-x-auto border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs shrink-0 touch-pan-x"
       >
         {/* Color Swatches */}
-        <div className="flex items-center gap-1 shrink-0" aria-label="Color palette">
+        <div className="flex items-center gap-1.5 shrink-0" aria-label="Color palette">
           {SWATCHES.map((c) => (
             <button
               key={c}
@@ -191,7 +196,7 @@ export const ToolRail: React.FC<ToolRailProps> = ({
               aria-label={`Color ${c}`}
               onClick={() => onStrokeColorChange(c)}
               style={{ backgroundColor: c }}
-              className={`w-5 h-5 rounded-full border transition-transform ${
+              className={`w-6 h-6 sm:w-6 sm:h-6 rounded-full border transition-transform ${
                 strokeColor.toLowerCase() === c.toLowerCase()
                   ? 'ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-slate-900 scale-110 border-slate-400'
                   : 'border-slate-300 dark:border-slate-600 hover:scale-105'
@@ -314,15 +319,27 @@ export const ToolRail: React.FC<ToolRailProps> = ({
           type="button"
           onClick={onTogglePalmRejection}
           aria-pressed={palmRejection}
-          className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
             palmRejection
               ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
               : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
           }`}
           title="Ignore touch input so only stylus or mouse draws"
         >
-          <HandMetal className="w-3 h-3" />
+          <HandMetal className="w-3.5 h-3.5" />
           <span>Palm Reject</span>
+        </button>
+
+        {/* Stylus Side/Barrel Button Mode (Pen ↔ Eraser) */}
+        <button
+          type="button"
+          onClick={onToggleStylusButtonMode}
+          aria-label={`Stylus side button mode: ${stylusButtonMode}`}
+          className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          title="Stylus barrel button switches Pen ↔ Eraser (click to choose Toggle or Hold mode)"
+        >
+          <Pen className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+          <span>Btn: {stylusButtonMode === 'toggle' ? 'Toggle' : 'Hold'}</span>
         </button>
 
         {/* Presentation Curtain / Spotlight */}
@@ -392,14 +409,14 @@ export const ToolRail: React.FC<ToolRailProps> = ({
         </div>
       </div>
 
-      {/* Primary Dockable Tool Rail */}
+      {/* Primary Dockable Tool Rail (touch-sized targets for easy tablet picking) */}
       {dock !== 'hidden' && (
         <aside
           aria-label="Drawing and annotation tools"
           className={
             dock === 'left'
-              ? 'fixed left-2 top-[96px] bottom-3 z-20 flex flex-col gap-1 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-md backdrop-blur-sm w-[50px]'
-              : 'fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-row items-center gap-1 overflow-x-auto max-w-[92vw] rounded-xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-md backdrop-blur-sm'
+              ? 'fixed left-2 top-[104px] bottom-3 z-20 flex flex-col gap-1 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-md backdrop-blur-sm w-[54px] touch-pan-y'
+              : 'fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-row items-center gap-1 overflow-x-auto max-w-[94vw] rounded-xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-md backdrop-blur-sm touch-pan-x'
           }
         >
           {TOOL_GROUPS.map((group, gIdx) => (
@@ -409,7 +426,7 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                   className={
                     dock === 'left'
                       ? 'h-px w-full bg-slate-200 dark:bg-slate-800 my-0.5 shrink-0'
-                      : 'w-px h-6 bg-slate-200 dark:bg-slate-800 mx-0.5 shrink-0'
+                      : 'w-px h-7 bg-slate-200 dark:bg-slate-800 mx-0.5 shrink-0'
                   }
                 />
               )}
@@ -424,13 +441,13 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                     aria-pressed={active}
                     title={item.label}
                     onClick={() => onSelectTool(item.id)}
-                    className={`flex items-center justify-center w-9 h-9 rounded-lg transition-colors shrink-0 ${
+                    className={`flex items-center justify-center w-10 h-10 rounded-lg transition-colors shrink-0 ${
                       active
                         ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700'
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-[18px] h-[18px]" />
                   </button>
                 );
               })}

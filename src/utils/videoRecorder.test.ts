@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   buildRecordingFilename,
   computeActiveCanvasCropRect,
+  computeAnimatedCameraDestRect,
   computeCompositeDimensions,
   computePageFitRect,
+  computeRecordingCameraTarget,
   formatFileSize,
   formatRecordingDuration,
   getTargetVideoDimensions,
@@ -172,4 +174,69 @@ test('computeActiveCanvasCropRect maps visible page area accurately', () => {
     destRect,
   });
   assert.equal(offscreen, null);
+});
+
+test('computeRecordingCameraTarget locks full frame at fit zoom and tracks zoomed focus smoothly', () => {
+  // Fit zoom on 960x540 screen for 1920x1080 page is 0.5
+  const full = computeRecordingCameraTarget({
+    viewport: { x: 0, y: 0, zoom: 0.5 },
+    viewCssW: 960,
+    viewCssH: 540,
+    pageWidth: 1920,
+    pageHeight: 1080,
+    pageOffsetY: 0,
+    followZoom: true,
+  });
+  assert.deepEqual(full, { zoom: 1, focusX: 960, focusY: 540 });
+
+  // Disabled followZoom always returns full frame
+  const disabled = computeRecordingCameraTarget({
+    viewport: { x: -200, y: -100, zoom: 1.5 },
+    viewCssW: 960,
+    viewCssH: 540,
+    pageWidth: 1920,
+    pageHeight: 1080,
+    pageOffsetY: 0,
+    followZoom: false,
+  });
+  assert.deepEqual(disabled, { zoom: 1, focusX: 960, focusY: 540 });
+
+  // Zoomed 2x relative to fit (viewport.zoom = 1.0) focusing near top-left clamps inside page
+  const zoomed = computeRecordingCameraTarget({
+    viewport: { x: 200, y: 100, zoom: 1.0 },
+    viewCssW: 960,
+    viewCssH: 540,
+    pageWidth: 1920,
+    pageHeight: 1080,
+    pageOffsetY: 0,
+    followZoom: true,
+  });
+  assert.equal(zoomed.zoom, 2);
+  assert.equal(zoomed.focusX, 480); // clamped to halfVisibleW (1920 / 4)
+  assert.equal(zoomed.focusY, 270); // clamped to halfVisibleH (1080 / 4)
+});
+
+test('computeAnimatedCameraDestRect covers entire 1080p frame with zero edge gaps', () => {
+  const fullDest = computeAnimatedCameraDestRect(1920, 1080, 1920, 1080, {
+    zoom: 1,
+    focusX: 960,
+    focusY: 540,
+  });
+  assert.deepEqual(fullDest, { drawX: 0, drawY: 0, drawW: 1920, drawH: 1080, scale: 1 });
+
+  const zoomDest = computeAnimatedCameraDestRect(1920, 1080, 1920, 1080, {
+    zoom: 2,
+    focusX: 480,
+    focusY: 270,
+  });
+  assert.deepEqual(zoomDest, { drawX: 0, drawY: 0, drawW: 3840, drawH: 2160, scale: 2 });
+
+  // Attempt to focus beyond bottom-right clamps cleanly so no blank margin appears
+  const clampedDest = computeAnimatedCameraDestRect(1920, 1080, 1920, 1080, {
+    zoom: 2,
+    focusX: 2500,
+    focusY: 1600,
+  });
+  assert.equal(clampedDest.drawX, -1920);
+  assert.equal(clampedDest.drawY, -1080);
 });

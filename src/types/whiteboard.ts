@@ -246,6 +246,22 @@ export type SidePanelTab =
   | 'ai'
   | 'record';
 
+export type StylusButtonMode = 'toggle' | 'hold';
+
+export interface LiveCursorState {
+  visible: boolean;
+  /** Page-local world coordinates (relative to active page top-left) */
+  x: number;
+  y: number;
+  pageId: string;
+  tool: ToolId;
+  color: string;
+  size: number;
+  pressed: boolean;
+  pointerType: string;
+  updatedAt: number;
+}
+
 export type BoardSyncEvent =
   | { type: 'object:created'; pageId: string; object: BoardObject; senderId?: string }
   | { type: 'object:updated'; pageId: string; objectId: string; patch: Partial<BoardObject>; senderId?: string }

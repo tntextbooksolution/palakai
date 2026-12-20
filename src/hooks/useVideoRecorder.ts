@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BoardPage, ThemeMode, ViewMode, ViewportState } from '../types/whiteboard';
+import { BoardPage, LiveCursorState, ThemeMode, ViewMode, ViewportState } from '../types/whiteboard';
 import {
   drawBoardObject,
   drawPageBackground,
@@ -8,10 +8,14 @@ import {
 } from '../utils/canvasRenderer';
 import {
   computeActiveCanvasCropRect,
+  computeAnimatedCameraDestRect,
   computePageFitRect,
+  computeRecordingCameraTarget,
   getTargetVideoDimensions,
   getVideoBitrate,
+  PageFitRect,
   pickBestRecorderFormat,
+  RecordingCameraState,
   RecordingFormatPref,
   RecordingQuality,
   RecordingSourceMode,
@@ -93,6 +97,7 @@ interface UseVideoRecorderOptions {
   replayLimit: number | null;
   getCanvasElement: () => HTMLCanvasElement | null;
   getActiveCanvasElement: () => HTMLCanvasElement | null;
+  liveCursorRef?: React.MutableRefObject<LiveCursorState | null>;
   onRecordingStarted?: () => void;
   onRecordingStopped?: () => void;
 }
@@ -128,6 +133,7 @@ export function useVideoRecorder({
   replayLimit,
   getCanvasElement,
   getActiveCanvasElement,
+  liveCursorRef,
   onRecordingStarted,
   onRecordingStopped,
 }: UseVideoRecorderOptions) {
@@ -163,6 +169,8 @@ export function useVideoRecorder({
   const [previewVersion, setPreviewVersion] = useState<'enhanced' | 'original'>('enhanced');
 
   const [webcamEnabled, setWebcamEnabled] = useState(false);
+  const [showCursorInRecording, setShowCursorInRecording] = useState(true);
+  const [followZoomInRecording, setFollowZoomInRecording] = useState(true);
   const [webcamCorner, setWebcamCorner] = useState<WebcamCorner>('bottom-right');
   const [bubblePos, setBubblePos] = useState<{ x: number; y: number }>(() =>
     getDefaultCornerPos('bottom-right')
@@ -203,6 +211,10 @@ export function useVideoRecorder({
   elapsedRef.current = elapsedSec;
   const webcamEnabledRef = useRef(webcamEnabled);
   webcamEnabledRef.current = webcamEnabled;
+  const showCursorRef = useRef(showCursorInRecording);
+  showCursorRef.current = showCursorInRecording;
+  const followZoomRef = useRef(followZoomInRecording);
+  followZoomRef.current = followZoomInRecording;
   const bubblePosRef = useRef(bubblePos);
   bubblePosRef.current = bubblePos;
   const voiceEnhanceRef = useRef<VoiceEnhanceMode>(voiceEnhance);
@@ -260,6 +272,17 @@ export function useVideoRecorder({
   const calRafRef = useRef<number | null>(null);
   const calStreamRef = useRef<MediaStream | null>(null);
   const calAudioCtxRef = useRef<AudioContext | null>(null);
+
+  // Smooth animated recording camera refs (for cinematic zoom-in / zoom-out)
+  const animCamRef = useRef<RecordingCameraState & { initialized: boolean; lastTime: number; pageId: string }>({
+    zoom: 1,
+    focusX: 640,
+    focusY: 360,
+    initialized: false,
+    lastTime: 0,
+    pageId: '',
+  });
+  const lastCamKeyRef = useRef('');
 
   // Check local server FFmpeg availability for studio post-processing
   useEffect(() => {
@@ -719,9 +742,9 @@ export function useVideoRecorder({
     };
   }, [cleanupPipeline, cleanupCalibration, cleanupVoiceCheck]);
 
-  // Renders the clean full-bleed 16:9 page frame (ZERO black bars, crisp vector LaTeX)
+  // Renders the clean full-bleed 16:9 page frame (ZERO black bars, crisp vector LaTeX, animated zoom camera)
   const renderPageBuffer = useCallback(
-    (targetWidth: number, targetHeight: number) => {
+    (targetWidth: number, targetHeight: number, destFitOverride?: PageFitRect) => {
       let buf = pageBufferRef.current;
       if (!buf) {
         buf = document.createElement('canvas');
@@ -748,7 +771,8 @@ export function useVideoRecorder({
       ctx.fillStyle = isChalk ? '#162722' : tMode === 'dark' ? '#0f172a' : '#ffffff';
       ctx.fillRect(0, 0, targetWidth, targetHeight);
 
-      const fit = computePageFitRect(page.width, page.height, targetWidth, targetHeight);
+      const fit =
+        destFitOverride ?? computePageFitRect(page.width, page.height, targetWidth, targetHeight);
 
       ctx.save();
       ctx.translate(fit.drawX, fit.drawY);
@@ -845,17 +869,79 @@ export function useVideoRecorder({
       const ctx = compositeCanvas.getContext('2d');
       if (!ctx) return;
 
+      // Reset animated camera cleanly at start of each recording
+      animCamRef.current = {
+        zoom: 1,
+        focusX: activePageRef.current.width / 2,
+        focusY: activePageRef.current.height / 2,
+        initialized: false,
+        lastTime: performance.now(),
+        pageId: activePageRef.current.id,
+      };
+      lastCamKeyRef.current = '';
+
       const drawFrame = () => {
         if (statusRef.current === 'paused') {
+          animCamRef.current.lastTime = performance.now();
           rafRef.current = requestAnimationFrame(drawFrame);
           return;
         }
 
-        const page = activePageRef.current;
-        const fit = computePageFitRect(page.width, page.height, targetWidth, targetHeight);
+        const nowMs = performance.now();
+        const dt = Math.min(0.1, Math.max(0.001, (nowMs - animCamRef.current.lastTime) / 1000));
+        animCamRef.current.lastTime = nowMs;
 
-        if (pageBufferDirtyRef.current || !pageBufferRef.current) {
-          renderPageBuffer(targetWidth, targetHeight);
+        const page = activePageRef.current;
+        const activeCanvas = getActiveCanvasElement();
+        const staticCanvas = getCanvasElement();
+        const refEl = activeCanvas || staticCanvas;
+        const rect = refEl ? refEl.getBoundingClientRect() : null;
+        const viewCssW = rect?.width || window.innerWidth;
+        const viewCssH = rect?.height || window.innerHeight;
+
+        let pageOffsetY = 0;
+        if (viewModeRef.current === 'scroll') {
+          for (const p of pagesRef.current) {
+            if (p.id === page.id) break;
+            pageOffsetY += p.height + 48;
+          }
+        }
+
+        // Compute target camera and smoothly ease zoom-in / zoom-out & pan
+        const targetCam = computeRecordingCameraTarget({
+          viewport: viewportRef.current,
+          viewCssW,
+          viewCssH,
+          pageWidth: page.width,
+          pageHeight: page.height,
+          pageOffsetY,
+          followZoom: followZoomRef.current,
+        });
+
+        const cam = animCamRef.current;
+        if (!cam.initialized || cam.pageId !== page.id) {
+          cam.zoom = targetCam.zoom;
+          cam.focusX = targetCam.focusX;
+          cam.focusY = targetCam.focusY;
+          cam.pageId = page.id;
+          cam.initialized = true;
+          pageBufferDirtyRef.current = true;
+        } else {
+          // Smooth cinematic exponential damping (~8.5 feels snappy yet silky)
+          const alpha = 1 - Math.exp(-dt * 8.5);
+          cam.zoom += (targetCam.zoom - cam.zoom) * alpha;
+          cam.focusX += (targetCam.focusX - cam.focusX) * alpha;
+          cam.focusY += (targetCam.focusY - cam.focusY) * alpha;
+          if (Math.abs(targetCam.zoom - cam.zoom) < 0.002) cam.zoom = targetCam.zoom;
+          if (Math.abs(targetCam.focusX - cam.focusX) < 0.4) cam.focusX = targetCam.focusX;
+          if (Math.abs(targetCam.focusY - cam.focusY) < 0.4) cam.focusY = targetCam.focusY;
+        }
+
+        const fit = computeAnimatedCameraDestRect(page.width, page.height, targetWidth, targetHeight, cam);
+        const camKey = `${page.id}|${fit.scale.toFixed(4)}|${fit.drawX.toFixed(1)}|${fit.drawY.toFixed(1)}`;
+        if (pageBufferDirtyRef.current || !pageBufferRef.current || lastCamKeyRef.current !== camKey) {
+          renderPageBuffer(targetWidth, targetHeight, fit);
+          lastCamKeyRef.current = camKey;
         }
 
         if (pageBufferRef.current) {
@@ -863,19 +949,8 @@ export function useVideoRecorder({
         }
 
         // Composite live active ink, highlighter preview, selection & laser trail
-        const activeCanvas = getActiveCanvasElement();
-        const staticCanvas = getCanvasElement();
-        if (activeCanvas && activeCanvas.width > 0 && activeCanvas.height > 0) {
-          const rect = activeCanvas.getBoundingClientRect();
+        if (activeCanvas && activeCanvas.width > 0 && activeCanvas.height > 0 && rect) {
           const dpr = rect.width > 0 ? activeCanvas.width / rect.width : 1;
-
-          let pageOffsetY = 0;
-          if (viewModeRef.current === 'scroll') {
-            for (const p of pagesRef.current) {
-              if (p.id === page.id) break;
-              pageOffsetY += p.height + 48;
-            }
-          }
 
           const mapping = computeActiveCanvasCropRect({
             canvasWidth: activeCanvas.width,
@@ -900,6 +975,101 @@ export function useVideoRecorder({
               mapping.dw,
               mapping.dh
             );
+          }
+        }
+
+        // Draw razor-sharp 1080p live presenter cursor / pen-nib overlay locked to page coordinates
+        const cursor = liveCursorRef?.current;
+        if (showCursorRef.current && cursor && cursor.visible && cursor.pageId === page.id) {
+          const cx = fit.drawX + cursor.x * fit.scale;
+          const cy = fit.drawY + cursor.y * fit.scale;
+          const uiScale = Math.max(0.75, targetHeight / 720);
+
+          if (cx >= -40 && cx <= targetWidth + 40 && cy >= -40 && cy <= targetHeight + 40) {
+            ctx.save();
+            const isInkTool =
+              cursor.tool === 'pen' ||
+              cursor.tool === 'calligraphy' ||
+              cursor.tool === 'signature' ||
+              cursor.tool === 'highlighter';
+
+            if (cursor.tool === 'eraser') {
+              const r = 14 * uiScale;
+              ctx.beginPath();
+              ctx.arc(cx, cy, r, 0, Math.PI * 2);
+              ctx.fillStyle = cursor.pressed ? 'rgba(239, 68, 68, 0.22)' : 'rgba(255, 255, 255, 0.35)';
+              ctx.fill();
+              ctx.lineWidth = 2.2 * uiScale;
+              ctx.strokeStyle = cursor.pressed ? '#dc2626' : '#475569';
+              ctx.setLineDash([4 * uiScale, 3 * uiScale]);
+              ctx.stroke();
+            } else if (cursor.tool === 'laser') {
+              const grd = ctx.createRadialGradient(cx, cy, 1, cx, cy, 14 * uiScale);
+              grd.addColorStop(0, 'rgba(255, 255, 255, 1)');
+              grd.addColorStop(0.35, 'rgba(239, 68, 68, 0.95)');
+              grd.addColorStop(1, 'rgba(239, 68, 68, 0)');
+              ctx.fillStyle = grd;
+              ctx.beginPath();
+              ctx.arc(cx, cy, 14 * uiScale, 0, Math.PI * 2);
+              ctx.fill();
+            } else if (isInkTool) {
+              const nibColor = cursor.color === '#ffffff' ? '#2563eb' : cursor.color || '#2563eb';
+              // Subtle press halo
+              if (cursor.pressed) {
+                ctx.beginPath();
+                ctx.arc(cx, cy, 13 * uiScale, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
+                ctx.fill();
+              }
+              // Crisp nib ring + center ink dot
+              ctx.beginPath();
+              ctx.arc(cx, cy, Math.max(4.5, Math.min(10, cursor.size * 0.9)) * uiScale, 0, Math.PI * 2);
+              ctx.fillStyle = nibColor;
+              ctx.fill();
+              ctx.lineWidth = 2 * uiScale;
+              ctx.strokeStyle = '#ffffff';
+              ctx.stroke();
+
+              // Small angled stylus pen pointer badge for clear viewer tracking
+              ctx.save();
+              ctx.translate(cx + 2 * uiScale, cy - 2 * uiScale);
+              ctx.rotate(-Math.PI / 4);
+              ctx.fillStyle = '#0f172a';
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 1.6 * uiScale;
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.lineTo(8 * uiScale, -3.5 * uiScale);
+              ctx.lineTo(20 * uiScale, -3.5 * uiScale);
+              ctx.lineTo(20 * uiScale, 3.5 * uiScale);
+              ctx.lineTo(8 * uiScale, 3.5 * uiScale);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = nibColor;
+              ctx.fillRect(14 * uiScale, -2.5 * uiScale, 3.5 * uiScale, 5 * uiScale);
+              ctx.restore();
+            } else {
+              // Crisp presenter arrow cursor for select / shapes / text
+              if (cursor.pressed) {
+                ctx.beginPath();
+                ctx.arc(cx, cy, 12 * uiScale, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(37, 99, 235, 0.2)';
+                ctx.fill();
+              }
+              ctx.beginPath();
+              ctx.moveTo(cx, cy);
+              ctx.lineTo(cx, cy + 18 * uiScale);
+              ctx.lineTo(cx + 5 * uiScale, cy + 13.5 * uiScale);
+              ctx.lineTo(cx + 12 * uiScale, cy + 14.5 * uiScale);
+              ctx.closePath();
+              ctx.fillStyle = '#0f172a';
+              ctx.fill();
+              ctx.lineWidth = 1.8 * uiScale;
+              ctx.strokeStyle = '#ffffff';
+              ctx.stroke();
+            }
+            ctx.restore();
           }
         }
 
@@ -966,7 +1136,7 @@ export function useVideoRecorder({
 
       rafRef.current = requestAnimationFrame(drawFrame);
     },
-    [getActiveCanvasElement, getCanvasElement, renderPageBuffer]
+    [getActiveCanvasElement, getCanvasElement, liveCursorRef, renderPageBuffer]
   );
 
   const enhanceRecordedVideo = useCallback(
@@ -1384,6 +1554,10 @@ export function useVideoRecorder({
     enhanceRecordedVideo,
     webcamEnabled,
     setWebcamEnabled,
+    showCursorInRecording,
+    setShowCursorInRecording,
+    followZoomInRecording,
+    setFollowZoomInRecording,
     webcamCorner,
     selectWebcamCorner,
     bubblePos,

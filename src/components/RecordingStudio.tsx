@@ -330,6 +330,10 @@ export const RecordingStudioPanel: React.FC<RecordingStudioPanelProps> = ({
     enhanceRecordedVideo,
     webcamEnabled,
     setWebcamEnabled,
+    showCursorInRecording,
+    setShowCursorInRecording,
+    followZoomInRecording,
+    setFollowZoomInRecording,
     webcamCorner,
     selectWebcamCorner,
     micLevel,
@@ -780,6 +784,38 @@ export const RecordingStudioPanel: React.FC<RecordingStudioPanelProps> = ({
                 3s
               </label>
             </div>
+
+            {/* Live Cursor & Smooth Zoom Animation Toggles (Board Recording) */}
+            {sourceMode === 'board' && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowCursorInRecording((v) => !v)}
+                  aria-pressed={showCursorInRecording}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium ${
+                    showCursorInRecording
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                  title="Show live mouse / stylus cursor pointer in the recorded video"
+                >
+                  Cursor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFollowZoomInRecording((v) => !v)}
+                  aria-pressed={followZoomInRecording}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium ${
+                    followZoomInRecording
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                  title="Smoothly animate zoom-in and zoom-out in the recorded video as you zoom on the board"
+                >
+                  Zoom Anim
+                </button>
+              </div>
+            )}
 
             {webcamEnabled && (
               <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
