@@ -313,6 +313,7 @@ export const RecordingStudioPanel: React.FC<RecordingStudioPanelProps> = ({
     setGateThresholdDb,
     usingAiDenoiser,
     usingWorkletGate,
+    aiFallbackReason,
     micInputDb,
     calibratingRoom,
     calibrationMsg,
@@ -554,9 +555,17 @@ export const RecordingStudioPanel: React.FC<RecordingStudioPanelProps> = ({
                   ? 'RNNoise Active'
                   : voiceEnhance === 'off'
                     ? 'Clean Raw'
-                    : 'AI Ready'}
+                    : aiFallbackReason
+                      ? 'Smart NS + Gate'
+                      : 'AI Ready'}
               </span>
             </div>
+
+            {aiFallbackReason && voiceEnhance !== 'off' && (
+              <p className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 px-2 py-1 text-[10px] leading-snug text-amber-800 dark:text-amber-300">
+                {aiFallbackReason}
+              </p>
+            )}
 
             <div className="grid grid-cols-2 gap-1">
               {VOICE_ENHANCE_PRESETS.map((preset) => {
@@ -710,7 +719,7 @@ export const RecordingStudioPanel: React.FC<RecordingStudioPanelProps> = ({
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold text-violet-700 dark:text-violet-300 mb-0.5">
-                      Enhanced ({voiceCheck.mode} · AI + Gate)
+                      Enhanced ({voiceCheck.mode} &middot; {usingAiDenoiser ? 'RNNoise AI + Gate' : 'Smart NS + Gate'})
                     </div>
                     <audio src={voiceCheck.enhancedUrl} controls className="w-full h-7" />
                   </div>

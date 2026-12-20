@@ -155,6 +155,7 @@ export function useVideoRecorder({
   );
   const [usingAiDenoiser, setUsingAiDenoiser] = useState(false);
   const [usingWorkletGate, setUsingWorkletGate] = useState(false);
+  const [aiFallbackReason, setAiFallbackReason] = useState<string | null>(null);
   const [micInputDb, setMicInputDb] = useState(-60);
   const [calibratingRoom, setCalibratingRoom] = useState(false);
   const [calibrationMsg, setCalibrationMsg] = useState<string | null>(null);
@@ -313,7 +314,9 @@ export function useVideoRecorder({
 
   // Apply voice enhance preset changes live if a chain is currently active
   const selectVoiceEnhance = useCallback((mode: VoiceEnhanceMode) => {
+    voiceEnhanceRef.current = mode;
     setVoiceEnhance(mode);
+    setAiFallbackReason(null);
     const presetDb = getVoiceEnhancerPresetConfig(mode).gateThresholdDb;
     if (mode !== 'off') {
       const clamped = clampGateThresholdDb(presetDb);
@@ -321,8 +324,11 @@ export function useVideoRecorder({
       gateThresholdDbRef.current = clamped;
       voiceChainRef.current?.setMode(mode);
       voiceChainRef.current?.setGateThresholdDb(clamped);
+      vcChainRef.current?.setMode(mode);
+      vcChainRef.current?.setGateThresholdDb(clamped);
     } else {
       voiceChainRef.current?.setMode(mode);
+      vcChainRef.current?.setMode(mode);
     }
   }, []);
 
@@ -459,7 +465,7 @@ export function useVideoRecorder({
         audio: {
           echoCancellation: true,
           noiseSuppression: false,
-          autoGainControl: false,
+          autoGainControl: true,
           channelCount: 1,
         },
       });
@@ -593,7 +599,7 @@ export function useVideoRecorder({
         audio: {
           echoCancellation: true,
           noiseSuppression: false,
-          autoGainControl: false,
+          autoGainControl: true,
           channelCount: 1,
         },
       });
@@ -608,11 +614,21 @@ export function useVideoRecorder({
         audioCtx,
         sourceNode,
         targetMode,
-        gateThresholdDbRef.current
+        gateThresholdDbRef.current,
+        (active, err) => {
+          setUsingAiDenoiser(active);
+          setAiFallbackReason(err);
+        }
       );
       vcChainRef.current = chain;
       setUsingAiDenoiser(chain.usingAiDenoiser);
       setUsingWorkletGate(chain.usingWorkletGate);
+      setAiFallbackReason(chain.aiError);
+      // If RNNoise couldn't initialize on this browser/tablet, enable native mic noise suppression fallback
+      if (!chain.usingAiDenoiser) {
+        const micTrack = stream.getAudioTracks()[0];
+        void micTrack?.applyConstraints?.({ noiseSuppression: true, autoGainControl: true }).catch(() => {});
+      }
 
       const vcPcm = new Float32Array(new ArrayBuffer(chain.preGateAnalyser.fftSize * 4));
       let lastVcUi = 0;
@@ -1223,12 +1239,26 @@ export function useVideoRecorder({
                 audioCtx,
                 node,
                 voiceEnhanceRef.current,
-                gateThresholdDbRef.current
+                gateThresholdDbRef.current,
+                (active, err) => {
+                  setUsingAiDenoiser(active);
+                  setAiFallbackReason(err);
+                  if (active) {
+                    void tracks[0]?.applyConstraints?.({ noiseSuppression: false, autoGainControl: true }).catch(() => {});
+                  } else if (voiceEnhanceRef.current !== 'off') {
+                    void tracks[0]?.applyConstraints?.({ noiseSuppression: true, autoGainControl: true }).catch(() => {});
+                  }
+                }
               );
               voiceChainRef.current = chain;
               activePreGateAnalyser = chain.preGateAnalyser;
               setUsingAiDenoiser(chain.usingAiDenoiser);
               setUsingWorkletGate(chain.usingWorkletGate);
+              setAiFallbackReason(chain.aiError);
+              // Always guarantee noise suppression even if RNNoise WASM cannot run on this device
+              if (voiceEnhanceRef.current !== 'off' && !chain.usingAiDenoiser) {
+                void tracks[0]?.applyConstraints?.({ noiseSuppression: true, autoGainControl: true }).catch(() => {});
+              }
               chain.outputNode.connect(destination);
               chain.outputNode.connect(analyser);
               hasMic = true;
@@ -1424,7 +1454,7 @@ export function useVideoRecorder({
             audio: {
               echoCancellation: true,
               noiseSuppression: voiceEnhanceRef.current === 'off',
-              autoGainControl: false,
+              autoGainControl: true,
               channelCount: 1,
             },
           });
@@ -1537,6 +1567,7 @@ export function useVideoRecorder({
     setGateThresholdDb: updateGateThresholdDb,
     usingAiDenoiser,
     usingWorkletGate,
+    aiFallbackReason,
     micInputDb,
     calibratingRoom,
     calibrationMsg,

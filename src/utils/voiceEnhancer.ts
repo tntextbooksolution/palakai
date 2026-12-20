@@ -39,7 +39,7 @@ const PRESET_CONFIGS: Record<VoiceEnhanceMode, VoiceEnhancerPresetConfig> = {
     id: 'studio',
     label: 'Studio AI + Gate',
     shortLabel: 'Studio AI',
-    description: 'RNNoise AI neural denoiser + close-mic cutoff gate + crisp clarity EQ',
+    description: 'RNNoise AI neural denoiser + smooth close-mic gate + crisp clarity EQ',
     useAiDenoiser: true,
     highpassHz: 105,
     deboxHz: 320,
@@ -56,23 +56,23 @@ const PRESET_CONFIGS: Record<VoiceEnhanceMode, VoiceEnhancerPresetConfig> = {
     airHz: 9500,
     airGainDb: 1.2,
     lowpassHz: null,
-    gateThresholdDb: -36,
-    gateFloorDb: -46,
+    gateThresholdDb: -44,
+    gateFloorDb: -42,
     gateAttackMs: 4,
-    gateHoldMs: 240,
-    gateReleaseMs: 260,
-    compThresholdDb: -18,
+    gateHoldMs: 300,
+    gateReleaseMs: 320,
+    compThresholdDb: -20,
     compKneeDb: 14,
-    compRatio: 2.2,
+    compRatio: 2.3,
     compAttackSec: 0.008,
     compReleaseSec: 0.16,
-    makeupGain: 1.15,
+    makeupGain: 1.24,
   },
   noisy: {
     id: 'noisy',
     label: 'Block Chatter',
     shortLabel: 'Block Chatter',
-    description: 'RNNoise AI + smooth close-mic gate (-56 dB floor) to block distant voices & fans',
+    description: 'RNNoise AI + stricter close-mic gate (-54 dB floor) to block distant voices & fans',
     useAiDenoiser: true,
     highpassHz: 130,
     deboxHz: 310,
@@ -89,17 +89,17 @@ const PRESET_CONFIGS: Record<VoiceEnhanceMode, VoiceEnhancerPresetConfig> = {
     airHz: 9500,
     airGainDb: 0,
     lowpassHz: 9800,
-    gateThresholdDb: -30,
-    gateFloorDb: -56,
+    gateThresholdDb: -36,
+    gateFloorDb: -54,
     gateAttackMs: 4,
-    gateHoldMs: 200,
-    gateReleaseMs: 220,
-    compThresholdDb: -17,
+    gateHoldMs: 240,
+    gateReleaseMs: 260,
+    compThresholdDb: -19,
     compKneeDb: 12,
     compRatio: 2.4,
     compAttackSec: 0.006,
     compReleaseSec: 0.14,
-    makeupGain: 1.2,
+    makeupGain: 1.25,
   },
   natural: {
     id: 'natural',
@@ -122,17 +122,17 @@ const PRESET_CONFIGS: Record<VoiceEnhanceMode, VoiceEnhancerPresetConfig> = {
     airHz: 10000,
     airGainDb: 0.8,
     lowpassHz: null,
-    gateThresholdDb: -42,
-    gateFloorDb: -36,
+    gateThresholdDb: -48,
+    gateFloorDb: -30,
     gateAttackMs: 5,
-    gateHoldMs: 280,
-    gateReleaseMs: 300,
-    compThresholdDb: -16,
+    gateHoldMs: 320,
+    gateReleaseMs: 340,
+    compThresholdDb: -18,
     compKneeDb: 16,
     compRatio: 1.8,
     compAttackSec: 0.012,
     compReleaseSec: 0.2,
-    makeupGain: 1.08,
+    makeupGain: 1.15,
   },
   off: {
     id: 'off',
@@ -230,14 +230,14 @@ class ProximityVoiceGateProcessor extends AudioWorkletProcessor {
 
     const floorLin = floorDb <= -80 ? 0 : Math.pow(10, floorDb / 20);
     const openThreshLin = Math.pow(10, thresholdDb / 20);
-    // 8 dB smooth downward-expansion knee prevents abrupt syllable chopping
-    const closeThreshLin = Math.pow(10, (thresholdDb - 8) / 20);
+    // 12 dB smooth downward-expansion knee prevents abrupt syllable chopping
+    const closeThreshLin = Math.pow(10, (thresholdDb - 12) / 20);
 
     const sr = sampleRate;
     const attackCoeff = Math.exp(-1 / (sr * (attackMs / 1000)));
     const releaseCoeff = Math.exp(-1 / (sr * (releaseMs / 1000)));
     const envRiseCoeff = Math.exp(-1 / (sr * 0.004));
-    const envFallCoeff = Math.exp(-1 / (sr * 0.045));
+    const envFallCoeff = Math.exp(-1 / (sr * 0.085));
     const holdMax = Math.floor(sr * (holdMs / 1000));
 
     const inCh = input.length;
@@ -315,6 +315,7 @@ export interface VoiceEnhancerChain {
   setGateThresholdDb: (db: number) => void;
   usingAiDenoiser: boolean;
   usingWorkletGate: boolean;
+  aiError: string | null;
   dispose: () => void;
 }
 
@@ -322,7 +323,8 @@ export async function createVoiceEnhancerChain(
   audioCtx: AudioContext,
   sourceNode: AudioNode,
   initialMode: VoiceEnhanceMode,
-  initialGateThresholdDb?: number
+  initialGateThresholdDb?: number,
+  onAiStatusChange?: (active: boolean, error: string | null) => void
 ): Promise<VoiceEnhancerChain> {
   const preGateAnalyser = audioCtx.createAnalyser();
   preGateAnalyser.fftSize = 512;
@@ -378,12 +380,20 @@ export async function createVoiceEnhancerChain(
 
   // Load RNNoise AI Neural Denoiser (dynamic import keeps Node unit tests clean)
   let managedRnnoise: { node: AudioWorkletNode; destroy: () => void } | null = null;
+  let aiError: string | null = null;
+  let loadingRnnoise = false;
+  let disposed = false;
+
   if (initialMode !== 'off') {
     try {
       const loader = await import('./rnnoiseLoader');
-      managedRnnoise = await loader.createRnnoiseNode(audioCtx);
-    } catch {
+      const result = await loader.createRnnoiseNode(audioCtx);
+      managedRnnoise = result.managed;
+      aiError = result.error;
+    } catch (err) {
       managedRnnoise = null;
+      aiError = err instanceof Error ? err.message : 'RNNoise load failed';
+      console.warn('[Palakai Voice] Failed to load RNNoise:', err);
     }
   }
 
@@ -414,17 +424,17 @@ export async function createVoiceEnhancerChain(
   // Clean Acoustic Ordering (mono 1ch throughout -> centered dual-mono stereo out):
   // High-Pass rumble cut -> RNNoise AI Neural Denoiser -> Smooth Proximity Gate
   // -> De-Box / Clarity EQ / De-Esser / Air -> Gentle Compressor -> Makeup Gain -> Limiter -> L+R Merger
+  const postDenoiserTarget: AudioNode = gateNode ?? debox;
   monoInput.connect(highpass);
-  let lastStage: AudioNode = highpass;
   if (managedRnnoise) {
-    lastStage.connect(managedRnnoise.node);
-    lastStage = managedRnnoise.node;
+    highpass.connect(managedRnnoise.node);
+    managedRnnoise.node.connect(postDenoiserTarget);
+  } else {
+    highpass.connect(postDenoiserTarget);
   }
   if (gateNode) {
-    lastStage.connect(gateNode);
-    lastStage = gateNode;
+    gateNode.connect(debox);
   }
-  lastStage.connect(debox);
   debox.connect(warmth);
   warmth.connect(clarity);
   clarity.connect(deEsser);
@@ -453,10 +463,49 @@ export async function createVoiceEnhancerChain(
     }
   };
 
+  const ensureRnnoiseForActiveMode = () => {
+    if (disposed || managedRnnoise || loadingRnnoise) return;
+    loadingRnnoise = true;
+    void import('./rnnoiseLoader')
+      .then((loader) => loader.createRnnoiseNode(audioCtx))
+      .then((result) => {
+        loadingRnnoise = false;
+        if (disposed) {
+          result.managed?.destroy();
+          return;
+        }
+        aiError = result.error;
+        if (result.managed) {
+          managedRnnoise = result.managed;
+          try {
+            highpass.disconnect(postDenoiserTarget);
+          } catch {
+            // ignore if already disconnected
+          }
+          highpass.connect(managedRnnoise.node);
+          managedRnnoise.node.connect(postDenoiserTarget);
+          onAiStatusChange?.(true, null);
+        } else {
+          onAiStatusChange?.(false, aiError);
+        }
+      })
+      .catch((err) => {
+        loadingRnnoise = false;
+        aiError = err instanceof Error ? err.message : 'RNNoise load failed';
+        console.warn('[Palakai Voice] Lazy RNNoise load failed:', err);
+        if (!disposed) {
+          onAiStatusChange?.(false, aiError);
+        }
+      });
+  };
+
   const applyMode = (mode: VoiceEnhanceMode, overrideThresholdDb?: number) => {
     const cfg = getVoiceEnhancerPresetConfig(mode);
     const now = audioCtx.currentTime;
     const isOff = mode === 'off';
+    if (!isOff && !managedRnnoise) {
+      ensureRnnoiseForActiveMode();
+    }
 
     dryGain.gain.setTargetAtTime(isOff ? 1 : 0, now, 0.015);
     wetGain.gain.setTargetAtTime(isOff ? 0 : 1, now, 0.015);
@@ -509,6 +558,7 @@ export async function createVoiceEnhancerChain(
   applyMode(initialMode, initialGateThresholdDb);
 
   const dispose = () => {
+    disposed = true;
     managedRnnoise?.destroy();
     managedRnnoise = null;
     const nodes: AudioNode[] = [
@@ -547,6 +597,7 @@ export async function createVoiceEnhancerChain(
     setGateThresholdDb: applyGateThreshold,
     usingAiDenoiser: Boolean(managedRnnoise),
     usingWorkletGate: Boolean(gateNode),
+    aiError,
     dispose,
   };
 }
