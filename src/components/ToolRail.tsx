@@ -104,7 +104,6 @@ const MORE_TOOLS: { section: string; items: ToolItem[] }[] = [
     section: 'Drawing & Selection',
     items: [
       { id: 'lasso', label: 'Lasso Select', icon: Lasso },
-      { id: 'calligraphy', label: 'Calligraphy Pen', icon: Feather },
       { id: 'signature', label: 'Signature', icon: Signature },
     ],
   },
@@ -338,28 +337,36 @@ export const ToolRail: React.FC<ToolRailProps> = ({
           </label>
         </div>
 
-        {/* Right Group: Quick Status Chips + Paper + Settings Popover */}
+        {/* Right Group: Compact Icon-Only Quick Toggles + Paper + Options */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {inkToShape && (
-            <button
-              type="button"
-              onClick={onToggleInkToShape}
-              className="hidden sm:flex items-center gap-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300"
-            >
-              <Sparkles className="w-3 h-3" />
-              Shape
-            </button>
-          )}
-          {palmRejection && (
-            <button
-              type="button"
-              onClick={onTogglePalmRejection}
-              className="hidden sm:flex items-center gap-1 rounded-full bg-slate-900 dark:bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-white dark:text-slate-900"
-            >
-              <HandMetal className="w-3 h-3" />
-              Palm
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onToggleInkToShape}
+            aria-label="Ink-to-Shape Hold"
+            aria-pressed={inkToShape}
+            title="Ink-to-Shape Hold (draw & hold to snap shapes)"
+            className={`flex items-center justify-center w-7 h-7 rounded-lg border transition-colors ${
+              inkToShape
+                ? 'border-blue-500 bg-blue-600 text-white shadow-xs'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onTogglePalmRejection}
+            aria-label="Palm Rejection"
+            aria-pressed={palmRejection}
+            title="Palm Rejection (ignore touch so only stylus draws)"
+            className={`flex items-center justify-center w-7 h-7 rounded-lg border transition-colors ${
+              palmRejection
+                ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <HandMetal className="w-3.5 h-3.5" />
+          </button>
 
           <select
             id="bg-pattern-select"
@@ -588,6 +595,21 @@ export const ToolRail: React.FC<ToolRailProps> = ({
             className={`${coreBtnClass(activeTool === 'pen')} relative`}
           >
             <Pen className="w-[18px] h-[18px]" />
+            <span
+              aria-hidden="true"
+              className="absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full border border-white dark:border-slate-900"
+              style={{ backgroundColor: strokeColor === '#ffffff' ? '#94a3b8' : strokeColor }}
+            />
+          </button>
+          <button
+            type="button"
+            aria-label="Calligraphy Pen"
+            title="Calligraphy Pen"
+            aria-pressed={activeTool === 'calligraphy'}
+            onClick={() => pickTool('calligraphy')}
+            className={`${coreBtnClass(activeTool === 'calligraphy')} relative`}
+          >
+            <Feather className="w-[18px] h-[18px]" />
             <span
               aria-hidden="true"
               className="absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full border border-white dark:border-slate-900"
