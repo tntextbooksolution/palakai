@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   MousePointer2,
   Lasso,
@@ -34,6 +34,10 @@ import {
   Eye,
   Compass,
   HandMetal,
+  SlidersHorizontal,
+  Shapes,
+  MoreHorizontal,
+  Palette,
 } from 'lucide-react';
 import {
   BackgroundPattern,
@@ -72,81 +76,58 @@ interface ToolRailProps {
   onToggleCurtain: () => void;
 }
 
-const SWATCHES = [
-  '#0f172a',
-  '#2563eb',
-  '#0284c7',
-  '#059669',
-  '#d97706',
-  '#dc2626',
-  '#7c3aed',
-  '#fde047',
-  '#ffffff',
+const PRIMARY_SWATCHES = ['#0f172a', '#2563eb', '#059669', '#d97706', '#dc2626', '#7c3aed'];
+const EXTRA_SWATCHES = ['#0284c7', '#db2777', '#fde047', '#64748b', '#ffffff'];
+
+type ToolItem = { id: ToolId; label: string; icon: React.ComponentType<{ className?: string }> };
+
+const SHAPE_TOOLS: ToolItem[] = [
+  { id: 'line', label: 'Line (L)', icon: Minus },
+  { id: 'arrow', label: 'Arrow', icon: MoveUpRight },
+  { id: 'rect', label: 'Rectangle (R)', icon: Square },
+  { id: 'ellipse', label: 'Circle / Ellipse (O)', icon: Circle },
+  { id: 'polygon', label: 'Polygon', icon: Pentagon },
 ];
 
-const TOOL_GROUPS: {
-  group: string;
-  items: { id: ToolId; label: string; icon: React.ComponentType<{ className?: string }> }[];
-}[] = [
+const TEXT_NOTE_TOOLS: ToolItem[] = [
+  { id: 'text', label: 'Text Box (T)', icon: Type },
+  { id: 'sticky', label: 'Sticky Note', icon: StickyNote },
+  { id: 'callout', label: 'Leader Callout', icon: MessageSquareText },
+  { id: 'cloud', label: 'Revision Cloud', icon: Cloud },
+  { id: 'underline', label: 'Underline', icon: Underline },
+  { id: 'strikethrough', label: 'Strikethrough', icon: Strikethrough },
+  { id: 'redaction', label: 'Redaction Block', icon: ShieldAlert },
+];
+
+const MORE_TOOLS: { section: string; items: ToolItem[] }[] = [
   {
-    group: 'Navigate',
+    section: 'Drawing & Selection',
     items: [
-      { id: 'select', label: 'Select (V)', icon: MousePointer2 },
       { id: 'lasso', label: 'Lasso Select', icon: Lasso },
-      { id: 'hand', label: 'Pan Canvas (Space)', icon: Hand },
-    ],
-  },
-  {
-    group: 'Ink',
-    items: [
-      { id: 'pen', label: 'Stylus Pen (P)', icon: Pen },
       { id: 'calligraphy', label: 'Calligraphy Pen', icon: Feather },
-      { id: 'highlighter', label: 'Behind-Text Highlighter (H)', icon: Highlighter },
-      { id: 'eraser', label: 'Object Eraser (E)', icon: Eraser },
+      { id: 'signature', label: 'Signature', icon: Signature },
     ],
   },
   {
-    group: 'Shapes',
+    section: 'Measure & Takeoff',
     items: [
-      { id: 'line', label: 'Line (L)', icon: Minus },
-      { id: 'arrow', label: 'Arrow', icon: MoveUpRight },
-      { id: 'rect', label: 'Rectangle (R)', icon: Square },
-      { id: 'ellipse', label: 'Circle / Ellipse (O)', icon: Circle },
-      { id: 'polygon', label: 'Polygon', icon: Pentagon },
+      { id: 'measure_calibrate', label: 'Calibrate Scale', icon: Compass },
+      { id: 'measure_length', label: 'Length', icon: Ruler },
+      { id: 'measure_polylength', label: 'Polylength', icon: Waypoints },
+      { id: 'measure_area', label: 'Area', icon: Scan },
     ],
   },
   {
-    group: 'Review',
+    section: 'Insert',
     items: [
-      { id: 'text', label: 'Text Box (T)', icon: Type },
-      { id: 'callout', label: 'Leader Callout', icon: MessageSquareText },
-      { id: 'cloud', label: 'Revision Cloud', icon: Cloud },
-      { id: 'underline', label: 'Underline', icon: Underline },
-      { id: 'strikethrough', label: 'Strikethrough', icon: Strikethrough },
-      { id: 'redaction', label: 'Redaction Block', icon: ShieldAlert },
-      { id: 'sticky', label: 'Sticky Note', icon: StickyNote },
-    ],
-  },
-  {
-    group: 'Takeoff',
-    items: [
-      { id: 'measure_calibrate', label: '2-Point Scale Calibrate', icon: Compass },
-      { id: 'measure_length', label: 'Length Measurement', icon: Ruler },
-      { id: 'measure_polylength', label: 'Polylength Takeoff', icon: Waypoints },
-      { id: 'measure_area', label: 'Area / Polygon Takeoff', icon: Scan },
-    ],
-  },
-  {
-    group: 'Present & Insert',
-    items: [
-      { id: 'laser', label: 'Laser Pointer', icon: Crosshair },
-      { id: 'signature', label: 'Handwritten Signature', icon: Signature },
-      { id: 'hyperlink', label: 'Insert Hyperlink', icon: Link2 },
-      { id: 'bookmark', label: 'Insert Page Bookmark', icon: Bookmark },
-      { id: 'audio', label: 'Inline Voice Note', icon: Mic },
+      { id: 'hyperlink', label: 'Hyperlink', icon: Link2 },
+      { id: 'bookmark', label: 'Bookmark', icon: Bookmark },
+      { id: 'audio', label: 'Voice Note', icon: Mic },
     ],
   },
 ];
+
+type PopoverId = null | 'color' | 'options' | 'shapes' | 'notes' | 'more';
 
 export const ToolRail: React.FC<ToolRailProps> = ({
   activeTool,
@@ -174,286 +155,616 @@ export const ToolRail: React.FC<ToolRailProps> = ({
   curtainEnabled,
   onToggleCurtain,
 }) => {
+  const [openMenu, setOpenMenu] = useState<PopoverId>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openMenu]);
+
+  const toggleMenu = (id: Exclude<PopoverId, null>) => {
+    setOpenMenu((curr) => (curr === id ? null : id));
+  };
+
+  const pickTool = (tool: ToolId) => {
+    onSelectTool(tool);
+    setOpenMenu(null);
+  };
+
+  const isShapeActive = SHAPE_TOOLS.some((t) => t.id === activeTool);
+  const isNoteActive = TEXT_NOTE_TOOLS.some((t) => t.id === activeTool);
+  const isMoreActive = MORE_TOOLS.some((g) => g.items.some((t) => t.id === activeTool));
   const isMeasurementTool = activeTool.startsWith('measure_');
-  const isShapeOrLineTool = ['line', 'arrow', 'rect', 'ellipse', 'polygon', 'measure_length', 'measure_polylength', 'measure_area'].includes(
-    activeTool
-  );
+
+  const activeShapeItem = SHAPE_TOOLS.find((t) => t.id === activeTool);
+  const ShapeBtnIcon = activeShapeItem?.icon || Shapes;
+
+  const activeNoteItem = TEXT_NOTE_TOOLS.find((t) => t.id === activeTool);
+  const NoteBtnIcon = activeNoteItem?.icon || Type;
+
+  const isLeft = dock === 'left';
+  const menuPosClass = isLeft ? 'left-[64px] top-1/2 -translate-y-1/2' : 'bottom-[68px] left-1/2 -translate-x-1/2';
+
+  const coreBtnClass = (active: boolean) =>
+    `flex items-center justify-center w-10 h-10 rounded-xl transition-all shrink-0 ${
+      active
+        ? 'bg-blue-600 text-white shadow-sm'
+        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95'
+    }`;
 
   return (
     <>
-      {/* Contextual Top Property Strip (touch-friendly on tablets) */}
+      {/* Transparent backdrop to dismiss any open popover cleanly */}
+      {openMenu && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-30"
+          onClick={() => setOpenMenu(null)}
+        />
+      )}
+
+      {/* Calm, Minimal Top Property Strip */}
       <div
         role="toolbar"
         aria-label="Tool properties"
-        className="flex items-center gap-2.5 sm:gap-3 overflow-x-auto border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs shrink-0 touch-pan-x"
+        className="relative z-30 flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-3 py-1.5 text-xs shrink-0"
       >
-        {/* Color Swatches */}
-        <div className="flex items-center gap-1.5 shrink-0" aria-label="Color palette">
-          {SWATCHES.map((c) => (
-            <button
-              key={c}
-              type="button"
-              aria-label={`Color ${c}`}
-              onClick={() => onStrokeColorChange(c)}
-              style={{ backgroundColor: c }}
-              className={`w-6 h-6 sm:w-6 sm:h-6 rounded-full border transition-transform ${
-                strokeColor.toLowerCase() === c.toLowerCase()
-                  ? 'ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-slate-900 scale-110 border-slate-400'
-                  : 'border-slate-300 dark:border-slate-600 hover:scale-105'
-              }`}
+        {/* Left Group: Colors + Stroke Size */}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-1.5 shrink-0" aria-label="Color palette">
+            {PRIMARY_SWATCHES.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`Color ${c}`}
+                onClick={() => onStrokeColorChange(c)}
+                style={{ backgroundColor: c }}
+                className={`w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-full border transition-transform ${
+                  strokeColor.toLowerCase() === c.toLowerCase()
+                    ? 'ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-slate-900 scale-110 border-white/80'
+                    : 'border-slate-300/80 dark:border-slate-600 hover:scale-105'
+                }`}
+              />
+            ))}
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="More colors and stroke style"
+                aria-expanded={openMenu === 'color'}
+                onClick={() => toggleMenu('color')}
+                className={`flex items-center justify-center w-6 h-6 rounded-full border transition-colors ${
+                  openMenu === 'color' || EXTRA_SWATCHES.some((c) => c.toLowerCase() === strokeColor.toLowerCase())
+                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+                title="More colors, opacity & line style"
+              >
+                <Palette className="w-3.5 h-3.5" />
+              </button>
+
+              {openMenu === 'color' && (
+                <div className="fixed sm:absolute left-3 sm:left-0 top-[96px] sm:top-full sm:mt-2 z-40 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 shadow-xl space-y-3">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+                      More Colors
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {EXTRA_SWATCHES.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-label={`Color ${c}`}
+                          onClick={() => onStrokeColorChange(c)}
+                          style={{ backgroundColor: c }}
+                          className={`w-6 h-6 rounded-full border ${
+                            strokeColor.toLowerCase() === c.toLowerCase()
+                              ? 'ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-slate-900 border-slate-400'
+                              : 'border-slate-300 dark:border-slate-600'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                      <span>Opacity</span>
+                      <span className="font-mono tabular-nums">{Math.round(strokeOpacity * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Stroke opacity"
+                      min={15}
+                      max={100}
+                      value={Math.round(strokeOpacity * 100)}
+                      onChange={(e) => onStrokeOpacityChange(Number(e.target.value) / 100)}
+                      className="w-full accent-blue-600"
+                    />
+                  </label>
+
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+                      Line Style
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(['solid', 'dashed', 'dotted', 'dash-dot'] as LineStyle[]).map((ls) => (
+                        <button
+                          key={ls}
+                          type="button"
+                          onClick={() => onLineStyleChange(ls)}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-medium capitalize border transition-colors ${
+                            lineStyle === ls
+                              ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {ls}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 shrink-0" />
+
+          {/* Compact Stroke Size */}
+          <label className="flex items-center gap-2 shrink-0 text-slate-600 dark:text-slate-300">
+            <span
+              className="inline-block rounded-full bg-slate-700 dark:bg-slate-200 shrink-0"
+              style={{
+                width: Math.max(4, Math.min(14, strokeSize)),
+                height: Math.max(4, Math.min(14, strokeSize)),
+              }}
             />
-          ))}
+            <input
+              type="range"
+              aria-label="Stroke size"
+              min={1}
+              max={18}
+              value={strokeSize}
+              onChange={(e) => onStrokeSizeChange(Number(e.target.value))}
+              className="w-16 sm:w-20 accent-blue-600"
+            />
+            <span className="w-6 font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+              {strokeSize}
+            </span>
+          </label>
         </div>
 
-        <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 shrink-0" />
+        {/* Right Group: Quick Status Chips + Paper + Settings Popover */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {inkToShape && (
+            <button
+              type="button"
+              onClick={onToggleInkToShape}
+              className="hidden sm:flex items-center gap-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300"
+            >
+              <Sparkles className="w-3 h-3" />
+              Shape
+            </button>
+          )}
+          {palmRejection && (
+            <button
+              type="button"
+              onClick={onTogglePalmRejection}
+              className="hidden sm:flex items-center gap-1 rounded-full bg-slate-900 dark:bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-white dark:text-slate-900"
+            >
+              <HandMetal className="w-3 h-3" />
+              Palm
+            </button>
+          )}
 
-        {/* Stroke Width */}
-        <label className="flex items-center gap-1.5 shrink-0 text-slate-600 dark:text-slate-300">
-          <span>Size</span>
-          <input
-            type="range"
-            aria-label="Stroke size"
-            min={1}
-            max={18}
-            value={strokeSize}
-            onChange={(e) => onStrokeSizeChange(Number(e.target.value))}
-            className="w-16 accent-blue-600"
-          />
-          <span className="w-7 font-mono tabular-nums text-[11px]">{strokeSize}px</span>
-        </label>
-
-        {/* Opacity */}
-        <label className="flex items-center gap-1.5 shrink-0 text-slate-600 dark:text-slate-300">
-          <span>Opacity</span>
-          <input
-            type="range"
-            aria-label="Stroke opacity"
-            min={15}
-            max={100}
-            value={Math.round(strokeOpacity * 100)}
-            onChange={(e) => onStrokeOpacityChange(Number(e.target.value) / 100)}
-            className="w-14 accent-blue-600"
-          />
-          <span className="w-8 font-mono tabular-nums text-[11px]">{Math.round(strokeOpacity * 100)}%</span>
-        </label>
-
-        {/* Engineering Line Styles */}
-        {isShapeOrLineTool && (
-          <>
-            <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 shrink-0" />
-            <div className="flex items-center gap-0.5 rounded-md bg-slate-100 dark:bg-slate-800 p-0.5 shrink-0">
-              {(['solid', 'dashed', 'dotted', 'dash-dot'] as LineStyle[]).map((ls) => (
-                <button
-                  key={ls}
-                  type="button"
-                  onClick={() => onLineStyleChange(ls)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium capitalize transition-colors whitespace-nowrap ${
-                    lineStyle === ls
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {ls}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-
-        {/* Scale Preset Selector when using measurement tools */}
-        {isMeasurementTool && (
-          <>
-            <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 shrink-0" />
-            <label className="flex items-center gap-1.5 shrink-0 text-slate-600 dark:text-slate-300">
-              <span>Scale</span>
-              <select
-                aria-label="Scale preset"
-                value={pageScale.preset}
-                onChange={(e) => {
-                  const found = SCALE_PRESETS.find((p) => p.preset === e.target.value);
-                  if (found) {
-                    onSelectScalePreset({
-                      pixelsPerUnit: found.pixelsPerUnit,
-                      unit: found.unit,
-                      preset: found.preset,
-                    });
-                  }
-                }}
-                className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-xs font-mono text-slate-800 dark:text-slate-100"
-              >
-                {SCALE_PRESETS.map((p) => (
-                  <option key={p.preset} value={p.preset}>
-                    {p.label}
-                  </option>
-                ))}
-                {pageScale.preset === 'Custom' && (
-                  <option value="Custom">
-                    Custom ({pageScale.pixelsPerUnit.toFixed(1)} px/{pageScale.unit})
-                  </option>
-                )}
-              </select>
-            </label>
-          </>
-        )}
-
-        <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 shrink-0" />
-
-        {/* Ink-to-Shape Pro Toggle */}
-        <button
-          type="button"
-          onClick={onToggleInkToShape}
-          aria-pressed={inkToShape}
-          className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-            inkToShape
-              ? 'bg-blue-600 text-white'
-              : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-          }`}
-          title="Draw and hold to snap strokes into clean shapes, then move while holding to resize"
-        >
-          <Sparkles className="w-3 h-3" />
-          <span>Ink-to-Shape</span>
-        </button>
-
-        {/* Palm Rejection Toggle */}
-        <button
-          type="button"
-          onClick={onTogglePalmRejection}
-          aria-pressed={palmRejection}
-          className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-            palmRejection
-              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-              : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-          }`}
-          title="Ignore touch input so only stylus or mouse draws"
-        >
-          <HandMetal className="w-3.5 h-3.5" />
-          <span>Palm Reject</span>
-        </button>
-
-        {/* Stylus Side/Barrel Button Mode (Pen ↔ Eraser) */}
-        <button
-          type="button"
-          onClick={onToggleStylusButtonMode}
-          aria-label={`Stylus side button mode: ${stylusButtonMode}`}
-          className="flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-          title="Stylus barrel button switches Pen ↔ Eraser (click to choose Toggle or Hold mode)"
-        >
-          <Pen className="w-3 h-3 text-blue-600 dark:text-blue-400" />
-          <span>Btn: {stylusButtonMode === 'toggle' ? 'Toggle' : 'Hold'}</span>
-        </button>
-
-        {/* Presentation Curtain / Spotlight */}
-        <button
-          type="button"
-          onClick={onToggleCurtain}
-          aria-pressed={curtainEnabled}
-          className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-            curtainEnabled
-              ? 'bg-amber-600 text-white'
-              : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-          }`}
-          title="Toggle Curtain / Spotlight answer reveal shade"
-        >
-          {curtainEnabled ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-          <span>Curtain</span>
-        </button>
-
-        {/* Background Grid Pattern Quick Switch */}
-        <div className="ml-auto flex items-center gap-1 shrink-0">
-          <label htmlFor="bg-pattern-select" className="text-slate-500 dark:text-slate-400">
-            Paper
-          </label>
           <select
             id="bg-pattern-select"
+            aria-label="Paper pattern"
             value={backgroundPattern}
             onChange={(e) => onChangeBackground(e.target.value as BackgroundPattern)}
-            className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-xs text-slate-800 dark:text-slate-100"
+            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200"
           >
             <option value="blank">Blank</option>
             <option value="ruled">Ruled</option>
             <option value="dot">Dot Grid</option>
-            <option value="graph">Graph Paper</option>
+            <option value="graph">Graph</option>
             <option value="chalkboard">Chalkboard</option>
           </select>
 
-          {/* Dock Position Switcher */}
-          <div className="flex items-center rounded border border-slate-200 dark:border-slate-700 p-0.5 ml-1">
+          <div className="relative">
             <button
               type="button"
-              aria-label="Dock toolbar left"
-              onClick={() => onChangeDock('left')}
-              className={`p-1 rounded ${dock === 'left' ? 'bg-slate-200 dark:bg-slate-700' : ''}`}
-              title="Dock tools on left"
+              aria-label="Board and stylus options"
+              aria-expanded={openMenu === 'options'}
+              onClick={() => toggleMenu('options')}
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                openMenu === 'options'
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
             >
-              <PanelLeft className="w-3 h-3" />
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Options</span>
             </button>
-            <button
-              type="button"
-              aria-label="Dock toolbar bottom"
-              onClick={() => onChangeDock('bottom')}
-              className={`p-1 rounded ${dock === 'bottom' ? 'bg-slate-200 dark:bg-slate-700' : ''}`}
-              title="Dock tools on bottom"
-            >
-              <PanelBottom className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              aria-label="Hide toolbar"
-              onClick={() => onChangeDock(dock === 'hidden' ? 'left' : 'hidden')}
-              className={`p-1 rounded ${dock === 'hidden' ? 'bg-blue-600 text-white' : ''}`}
-              title="Auto-hide tool rail"
-            >
-              <EyeOff className="w-3 h-3" />
-            </button>
+
+            {openMenu === 'options' && (
+              <div className="fixed sm:absolute right-3 sm:right-0 top-[96px] sm:top-full sm:mt-2 z-40 w-64 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 shadow-xl space-y-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Stylus &amp; Board
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onToggleInkToShape}
+                  aria-pressed={inkToShape}
+                  className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-xs font-medium ${
+                    inkToShape
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Ink-to-Shape Hold
+                  </span>
+                  <span className="text-[10px] font-semibold">{inkToShape ? 'ON' : 'OFF'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onTogglePalmRejection}
+                  aria-pressed={palmRejection}
+                  className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-xs font-medium ${
+                    palmRejection
+                      ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <HandMetal className="w-3.5 h-3.5" />
+                    Palm Rejection
+                  </span>
+                  <span className="text-[10px] font-semibold">{palmRejection ? 'ON' : 'OFF'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleStylusButtonMode}
+                  aria-label={`Stylus side button mode: ${stylusButtonMode}`}
+                  className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <span className="flex items-center gap-2">
+                    <Pen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    Stylus Side Button
+                  </span>
+                  <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold capitalize">
+                    {stylusButtonMode}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleCurtain}
+                  aria-pressed={curtainEnabled}
+                  className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-xs font-medium ${
+                    curtainEnabled
+                      ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    {curtainEnabled ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                    Reveal Curtain
+                  </span>
+                  <span className="text-[10px] font-semibold">{curtainEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+
+                {isMeasurementTool && (
+                  <label className="flex items-center justify-between gap-2 pt-1 text-xs text-slate-600 dark:text-slate-300">
+                    <span>Scale</span>
+                    <select
+                      aria-label="Scale preset"
+                      value={pageScale.preset}
+                      onChange={(e) => {
+                        const found = SCALE_PRESETS.find((p) => p.preset === e.target.value);
+                        if (found) {
+                          onSelectScalePreset({
+                            pixelsPerUnit: found.pixelsPerUnit,
+                            unit: found.unit,
+                            preset: found.preset,
+                          });
+                        }
+                      }}
+                      className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[11px] font-mono text-slate-800 dark:text-slate-100"
+                    >
+                      {SCALE_PRESETS.map((p) => (
+                        <option key={p.preset} value={p.preset}>
+                          {p.label}
+                        </option>
+                      ))}
+                      {pageScale.preset === 'Custom' && (
+                        <option value="Custom">
+                          Custom ({pageScale.pixelsPerUnit.toFixed(1)} px/{pageScale.unit})
+                        </option>
+                      )}
+                    </select>
+                  </label>
+                )}
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+                    Toolbar Position
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onChangeDock('left')}
+                      className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium border ${
+                        dock === 'left'
+                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <PanelLeft className="w-3 h-3" />
+                      Left
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeDock('bottom')}
+                      className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium border ${
+                        dock === 'bottom'
+                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <PanelBottom className="w-3 h-3" />
+                      Bottom
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeDock(dock === 'hidden' ? 'left' : 'hidden')}
+                      className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium border ${
+                        dock === 'hidden'
+                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <EyeOff className="w-3 h-3" />
+                      Hide
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Primary Dockable Tool Rail (touch-sized targets for easy tablet picking) */}
-      {dock !== 'hidden' && (
+      {/* Slim, Uncluttered Primary Tool Rail (9 core buttons — zero scrolling on tablets!) */}
+      {dock !== 'hidden' ? (
         <aside
           aria-label="Drawing and annotation tools"
           className={
-            dock === 'left'
-              ? 'fixed left-2 top-[104px] bottom-3 z-20 flex flex-col gap-1 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-md backdrop-blur-sm w-[54px] touch-pan-y'
-              : 'fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-row items-center gap-1 overflow-x-auto max-w-[94vw] rounded-xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-md backdrop-blur-sm touch-pan-x'
+            isLeft
+              ? 'fixed left-2.5 top-1/2 -translate-y-1/2 z-30 flex flex-col gap-1 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-lg backdrop-blur-sm w-[52px]'
+              : 'fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex flex-row items-center gap-1 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 p-1.5 shadow-lg backdrop-blur-sm'
           }
         >
-          {TOOL_GROUPS.map((group, gIdx) => (
-            <React.Fragment key={group.group}>
-              {gIdx > 0 && (
-                <div
-                  className={
-                    dock === 'left'
-                      ? 'h-px w-full bg-slate-200 dark:bg-slate-800 my-0.5 shrink-0'
-                      : 'w-px h-7 bg-slate-200 dark:bg-slate-800 mx-0.5 shrink-0'
-                  }
-                />
-              )}
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = activeTool === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-label={item.label}
-                    aria-pressed={active}
-                    title={item.label}
-                    onClick={() => onSelectTool(item.id)}
-                    className={`flex items-center justify-center w-10 h-10 rounded-lg transition-colors shrink-0 ${
-                      active
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200 dark:active:bg-slate-700'
-                    }`}
-                  >
-                    <Icon className="w-[18px] h-[18px]" />
-                  </button>
-                );
-              })}
-            </React.Fragment>
-          ))}
+          {/* Navigate */}
+          <button
+            type="button"
+            aria-label="Select (V)"
+            title="Select (V)"
+            aria-pressed={activeTool === 'select'}
+            onClick={() => pickTool('select')}
+            className={coreBtnClass(activeTool === 'select')}
+          >
+            <MousePointer2 className="w-[18px] h-[18px]" />
+          </button>
+          <button
+            type="button"
+            aria-label="Pan Canvas (Space)"
+            title="Pan Canvas (Space)"
+            aria-pressed={activeTool === 'hand'}
+            onClick={() => pickTool('hand')}
+            className={coreBtnClass(activeTool === 'hand')}
+          >
+            <Hand className="w-[18px] h-[18px]" />
+          </button>
+
+          <div className={isLeft ? 'h-px w-full bg-slate-200 dark:bg-slate-800 my-0.5' : 'w-px h-6 bg-slate-200 dark:bg-slate-800 mx-0.5'} />
+
+          {/* Essential Ink */}
+          <button
+            type="button"
+            aria-label="Stylus Pen (P)"
+            title="Stylus Pen (P)"
+            aria-pressed={activeTool === 'pen'}
+            onClick={() => pickTool('pen')}
+            className={`${coreBtnClass(activeTool === 'pen')} relative`}
+          >
+            <Pen className="w-[18px] h-[18px]" />
+            <span
+              aria-hidden="true"
+              className="absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full border border-white dark:border-slate-900"
+              style={{ backgroundColor: strokeColor === '#ffffff' ? '#94a3b8' : strokeColor }}
+            />
+          </button>
+          <button
+            type="button"
+            aria-label="Highlighter (H)"
+            title="Highlighter (H)"
+            aria-pressed={activeTool === 'highlighter'}
+            onClick={() => pickTool('highlighter')}
+            className={coreBtnClass(activeTool === 'highlighter')}
+          >
+            <Highlighter className="w-[18px] h-[18px]" />
+          </button>
+          <button
+            type="button"
+            aria-label="Object Eraser (E)"
+            title="Object Eraser (E)"
+            aria-pressed={activeTool === 'eraser'}
+            onClick={() => pickTool('eraser')}
+            className={coreBtnClass(activeTool === 'eraser')}
+          >
+            <Eraser className="w-[18px] h-[18px]" />
+          </button>
+
+          <div className={isLeft ? 'h-px w-full bg-slate-200 dark:bg-slate-800 my-0.5' : 'w-px h-6 bg-slate-200 dark:bg-slate-800 mx-0.5'} />
+
+          {/* Grouped Shapes Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Shapes menu"
+              title={activeShapeItem?.label || 'Shapes'}
+              aria-expanded={openMenu === 'shapes'}
+              onClick={() => toggleMenu('shapes')}
+              className={coreBtnClass(isShapeActive || openMenu === 'shapes')}
+            >
+              <ShapeBtnIcon className="w-[18px] h-[18px]" />
+            </button>
+            {openMenu === 'shapes' && (
+              <div className={`fixed ${menuPosClass} z-40 w-48 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 shadow-xl`}>
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 px-2 pb-1">
+                  Shapes
+                </div>
+                <div className="space-y-0.5">
+                  {SHAPE_TOOLS.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => pickTool(item.id)}
+                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium ${
+                          activeTool === item.id
+                            ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Grouped Text & Notes Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Text and notes menu"
+              title={activeNoteItem?.label || 'Text & Notes'}
+              aria-expanded={openMenu === 'notes'}
+              onClick={() => toggleMenu('notes')}
+              className={coreBtnClass(isNoteActive || openMenu === 'notes')}
+            >
+              <NoteBtnIcon className="w-[18px] h-[18px]" />
+            </button>
+            {openMenu === 'notes' && (
+              <div className={`fixed ${menuPosClass} z-40 w-52 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 shadow-xl`}>
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 px-2 pb-1">
+                  Text &amp; Review
+                </div>
+                <div className="space-y-0.5">
+                  {TEXT_NOTE_TOOLS.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => pickTool(item.id)}
+                        className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium ${
+                          activeTool === item.id
+                            ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Laser Pointer */}
+          <button
+            type="button"
+            aria-label="Laser Pointer"
+            title="Laser Pointer"
+            aria-pressed={activeTool === 'laser'}
+            onClick={() => pickTool('laser')}
+            className={coreBtnClass(activeTool === 'laser')}
+          >
+            <Crosshair className="w-[18px] h-[18px]" />
+          </button>
+
+          {/* More Tools Popover (Lasso, Calligraphy, Signature, Takeoff, Insert) */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="More tools"
+              title="More tools (Lasso, Calligraphy, Measure, Insert)"
+              aria-expanded={openMenu === 'more'}
+              onClick={() => toggleMenu('more')}
+              className={coreBtnClass(isMoreActive || openMenu === 'more')}
+            >
+              <MoreHorizontal className="w-[18px] h-[18px]" />
+            </button>
+            {openMenu === 'more' && (
+              <div className={`fixed ${menuPosClass} z-40 w-60 max-h-[75vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5 shadow-xl space-y-2.5`}>
+                {MORE_TOOLS.map((group) => (
+                  <div key={group.section}>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 px-2 pb-1">
+                      {group.section}
+                    </div>
+                    <div className="grid grid-cols-1 gap-0.5">
+                      {group.items.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => pickTool(item.id)}
+                            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium ${
+                              activeTool === item.id
+                                ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4" />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </aside>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onChangeDock('left')}
+          aria-label="Show toolbar"
+          className="fixed left-2.5 top-1/2 -translate-y-1/2 z-30 flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 shadow-md text-slate-600 dark:text-slate-300"
+        >
+          <PanelLeft className="w-4 h-4" />
+        </button>
       )}
     </>
   );
