@@ -1,5 +1,5 @@
 {
-  "name": "SlateBoard",
+  "name": "Palakai",
   "description": "Cross-platform online teaching whiteboard and technical annotation PWA with stylus ink, scale takeoffs, STEM graphing, PDF document builder, live classroom sync, lesson recording, and AI teaching assistants.",
   "requestFramePermissions": ["microphone", "camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

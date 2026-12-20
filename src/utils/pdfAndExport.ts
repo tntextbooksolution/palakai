@@ -460,7 +460,7 @@ export async function exportDocumentToPDF(
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(doc.title);
-  pdfDoc.setCreator('SlateBoard Studio');
+  pdfDoc.setCreator('Palakai Studio');
 
   for (const page of doc.pages) {
     const dataUrl = await renderPageToDataUrl(page);

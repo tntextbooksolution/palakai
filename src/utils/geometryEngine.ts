@@ -716,7 +716,7 @@ export function exportAnnotationsToTXT(
   pages: { title: string; scale: PageScale; objects: BoardObject[] }[]
 ): string {
   const lines: string[] = [
-    `SlateBoard Annotation & Takeoff Report`,
+    `Palakai Annotation & Takeoff Report`,
     `Document: ${docTitle}`,
     `Exported: ${new Date().toLocaleString()}`,
     `============================================================`,

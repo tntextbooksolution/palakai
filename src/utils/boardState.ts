@@ -486,7 +486,7 @@ export function createStarterDocument(): WhiteboardDocument {
   };
 
   return {
-    id: 'doc_slateboard_main',
+    id: 'doc_palakai_main',
     title: 'Calculus & Structural Geometry Lab',
     updatedAt: baseTime + 10000,
     activePageId: page1.id,

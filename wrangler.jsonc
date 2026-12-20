@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "whiteboard",
+  "name": "palakai",
   "compatibility_date": "2026-12-19",
   "pages_build_output_dir": "./dist"
 }

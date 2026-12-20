@@ -1,6 +1,6 @@
 import { MarkupLibraryItem, WhiteboardDocument } from '../types/whiteboard';
 
-const DB_NAME = 'slateboard_offline_v1';
+const DB_NAME = 'palakai_offline_v1';
 const DB_VERSION = 1;
 const STORE_DOCS = 'documents';
 const STORE_LIBRARY = 'markup_library';

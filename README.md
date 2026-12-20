@@ -1,4 +1,4 @@
-# SlateBoard — Online Teaching Whiteboard & Video Recording Studio
+# Palakai — Online Teaching Whiteboard & Video Recording Studio
 
 Cross-platform online teaching whiteboard and technical annotation PWA with:
 - True **16:9 (`1920×1080`)** presentation slides & full-bleed 1080p/720p video recording (no black bars)
@@ -21,19 +21,19 @@ Cross-platform online teaching whiteboard and technical annotation PWA with:
    npm run dev
    ```
 
-## Deploy to Cloudflare Pages (`https://whiteboard.pages.dev/`)
+## Deploy to Cloudflare Pages (`https://palakai.pages.dev/`)
 
 1. Push this repository to GitHub (branch: `main`).
-2. In the **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**, select the `whiteboard` repository.
+2. In the **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**, select the `palakai` repository.
 3. Use these build settings:
-   - **Project name:** `whiteboard` (deploys to `https://whiteboard.pages.dev/`)
+   - **Project name:** `palakai` (deploys to `https://palakai.pages.dev/`)
    - **Production branch:** `main`
    - **Framework preset:** `Vite` (or `None`)
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`
 4. Included Cloudflare Pages config files:
    - `.npmrc` — ensures `legacy-peer-deps=true` during Cloudflare `npm ci` / `npm install`
-   - `wrangler.jsonc` — project name `whiteboard`, `pages_build_output_dir: "./dist"`
+   - `wrangler.jsonc` — project name `palakai`, `pages_build_output_dir: "./dist"`
    - `public/_redirects` — SPA fallback (`/* /index.html 200`)
    - `public/_headers` — `application/wasm` MIME type for RNNoise WASM, asset caching, and `no-cache` for `/sw.js`
 

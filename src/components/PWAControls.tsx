@@ -14,7 +14,7 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={() => void install()}
         className="flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
-        title="Install SlateBoard as a standalone app"
+        title="Install Palakai as a standalone app"
       >
         <Download className="w-3.5 h-3.5" />
         <span>Install App</span>
@@ -58,7 +58,7 @@ export const PWAInstallButton: React.FC = () => {
               <ol className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-300 list-decimal list-inside">
                 <li>Tap the Share icon in the Safari toolbar.</li>
                 <li>Scroll down and choose Add to Home Screen.</li>
-                <li>Tap Add to launch SlateBoard offline in full screen.</li>
+                <li>Tap Add to launch Palakai offline in full screen.</li>
               </ol>
               <button
                 type="button"

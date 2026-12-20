@@ -113,7 +113,7 @@ export const MarkupLibraryPanel: React.FC<MarkupLibraryPanelProps> = ({
               onClick={() => {
                 triggerFileDownload(
                   new Blob([JSON.stringify(customItems, null, 2)], { type: 'application/json' }),
-                  'slateboard-markup-library.json'
+                  'palakai-markup-library.json'
                 );
               }}
               className="rounded border border-slate-200 dark:border-slate-700 p-1 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"

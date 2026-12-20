@@ -196,7 +196,7 @@ export function computeAutoGateThresholdDb(ambientPeakDb: number, marginDb = 5):
   return Math.max(-45, Math.min(-14, Math.round(safeAmbient + marginDb)));
 }
 
-const SOFT_GATE_PROCESSOR_NAME = 'slateboard-proximity-voice-gate';
+const SOFT_GATE_PROCESSOR_NAME = 'palakai-proximity-voice-gate';
 
 const SOFT_GATE_WORKLET_CODE = `
 class ProximityVoiceGateProcessor extends AudioWorkletProcessor {

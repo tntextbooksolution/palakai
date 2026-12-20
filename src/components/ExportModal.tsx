@@ -28,7 +28,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   if (!open) return null;
 
-  const baseName = document.title.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'slateboard_lesson';
+  const baseName = document.title.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'palakai_lesson';
 
   const handleExportPDF = async () => {
     setBusy('pdf');
@@ -68,7 +68,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const handleExportJSON = () => {
     triggerFileDownload(
       new Blob([JSON.stringify(document, null, 2)], { type: 'application/json' }),
-      `${baseName}.slateboard.json`
+      `${baseName}.palakai.json`
     );
   };
 

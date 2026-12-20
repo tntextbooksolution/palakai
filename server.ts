@@ -188,7 +188,7 @@ async function startServer() {
 
       const preset = normalizePostEnhancePreset(req.query.preset);
       const ext = pickPostEnhanceExtension(req.query.ext);
-      const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'slateboard-enhance-'));
+      const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'palakai-enhance-'));
       const inputPath = path.join(tempDir, `input.${ext}`);
       const outputPath = path.join(tempDir, `output.${ext}`);
 
@@ -703,7 +703,7 @@ export class ErrorOverlay extends (typeof HTMLElement !== 'undefined' ? HTMLElem
   });
 
   server.listen(PORT, HOST, () => {
-    console.log(`SlateBoard server listening on http://${HOST}:${PORT}`);
+    console.log(`Palakai server listening on http://${HOST}:${PORT}`);
   });
 
   const shutdown = async () => {
@@ -726,6 +726,6 @@ export class ErrorOverlay extends (typeof HTMLElement !== 'undefined' ? HTMLElem
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start SlateBoard server:', err);
+  console.error('Failed to start Palakai server:', err);
   process.exit(1);
 });

@@ -21,8 +21,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'SlateBoard Teaching Whiteboard',
-          short_name: 'SlateBoard',
+          name: 'Palakai Teaching Whiteboard',
+          short_name: 'Palakai',
           description:
             'Cross-platform online teaching whiteboard and technical annotation studio with stylus ink, scale takeoffs, STEM graphing, and live classroom sync.',
           theme_color: '#0f172a',

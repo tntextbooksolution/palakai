@@ -525,7 +525,7 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <img src="/icon.svg" alt="" className="w-6 h-6 rounded" />
             <span className="font-display text-sm font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-              SlateBoard
+              Palakai
             </span>
           </div>
 
